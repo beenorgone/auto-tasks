@@ -92,12 +92,16 @@ Nếu shell chưa nhận lệnh, gọi trực tiếp:
 
 ### Gửi file đã chọn lên ERP hoặc đối soát GHTK
 
-Mở [File trong ngày](http://127.0.0.1:8787/day) để xem và phân loại file theo ngày
+Mở [File & lịch sử](http://127.0.0.1:8787/day) để xem và phân loại file theo khoảng ngày
 trên máy. Bảng lấy file mới, vừa chuyển hoặc vừa cập nhật trong **WIP & Reference** và
 hiển thị nhóm từ quy tắc WIP. File tạm, file hệ thống, liên kết và bản trùng đã cách ly
 được bỏ qua.
-Thanh tab chung mở **Tổng quan**, **File trong ngày**, **Lịch sử hôm nay** và **Workflows**.
-Tab **Lịch sử hôm nay** hiển thị lần phân loại gần nhất trong ngày của từng file,
+Thanh tab chung mở **Tổng quan**, **File & lịch sử**, **Telegram**, **Workflows** và **Cài đặt**.
+Trong **File & lịch sử**, chọn **Từ ngày** và **Đến ngày** (bao gồm cả hai ngày, tối đa 366 ngày).
+Mặc định là hôm nay; nút **Hôm nay** đưa cả hai bộ lọc về ngày hiện tại.
+Bộ lọc dùng chung cho danh sách file hiện có và lịch sử xử lý. Thời gian file là lần
+cập nhật/chuyển gần nhất; thời gian lịch sử là thời điểm xử lý đã ghi nhận.
+Phần **Lịch sử xử lý** hiển thị lần phân loại gần nhất trong khoảng ngày của từng file,
 gồm nhóm, nguồn, đích và kết quả đã chuyển hoặc chờ duyệt.
 
 Để gắn một file, bấm **Gắn vào ERP**, chọn loại bản ghi, tìm bằng mã hoặc tên, rồi chọn
@@ -173,7 +177,7 @@ cho từng biên bản. EIM giữ trạng thái đơn WooCommerce và xác nhậ
 hai chế độ này. Quyền được kiểm tra lại ở mỗi lượt. File đã có trước thời điểm bật
 được giữ nguyên.
 
-Hồ sơ PO/QC dùng thao tác **Gắn vào ERP** trong tab **File trong ngày**. Hóa đơn,
+Hồ sơ PO/QC dùng thao tác **Gắn vào ERP** trong tab **File & lịch sử**. Hóa đơn,
 sao kê và báo cáo sàn tiếp tục được phân loại cục bộ theo quy tắc đang dùng.
 
 ## 2. Quy trình làm việc hằng ngày
@@ -315,7 +319,7 @@ Mở <http://127.0.0.1:8787> trên máy chạy DocSync.
 |---|---|
 | Preview routing | Xem trước thao tác, sau đó cập nhật chỉ mục |
 | Cập nhật phân loại | Quét lại chỉ mục phân loại |
-| Lịch sử hôm nay | Nhập lệnh phân loại và xem các lượt đã chuyển hoặc đang chờ duyệt |
+| File & lịch sử | Nhập lệnh phân loại và xem các lượt đã chuyển hoặc đang chờ duyệt |
 | Cài đặt | Chọn gốc WIP, hai thư mục quét bổ sung và gốc đích kế toán |
 | Apply changes | Mở bước xác nhận chạy organizer |
 | Also run the final rclone project sync | Bật thêm đồng bộ ra ngoài cho lần Apply đó |
@@ -324,7 +328,7 @@ Mở <http://127.0.0.1:8787> trên máy chạy DocSync.
 Thông tin sức khỏe và hàng đợi trên **Tổng quan** được làm mới theo chu kỳ 30 giây.
 Chọn **Tiếng Việt** hoặc **English** ở đầu trang để đổi ngôn ngữ Tổng quan.
 
-Trong **Lịch sử hôm nay**, nhập **xem trước** (hoặc `docsync preview`) để xem đề xuất,
+Trong **File & lịch sử**, nhập **xem trước** (hoặc `docsync preview`) để xem đề xuất,
 hay **phân loại** (hoặc `docsync apply`) để áp dụng quy tắc hiện hành và chuyển các file đủ điều kiện.
 Bấm **Chạy lệnh** và xem tiến độ trong **Nhật ký chạy**. Bảng tự cập nhật sau lượt áp dụng.
 Các lệnh trên tab này chạy với tùy chọn `--no-sync` cho bước đồng bộ rclone.
@@ -335,9 +339,10 @@ nhóm công việc như trên bot Telegram, kiểm tra thư mục đích rồi b
 Chọn **Giữ lại** để DocSync bỏ qua đúng bản file đó trong các lượt tự động.
 File ZIP hồ sơ PO tiếp tục dùng quy trình chọn **Trong nước** hoặc **Nhập khẩu** riêng.
 
-Trong **File trong ngày** hoặc **Lịch sử hôm nay**, chọn các file cần xử lý và chọn
+Trong **File & lịch sử**, chọn các file cần xử lý và chọn
 **Phân loại**, **Giữ lại**, **Đổi tên** hoặc **Xóa file** rồi bấm **Tiếp tục**. Đổi tên
 nhận một tên đầy đủ cho mỗi file. Xóa đưa file vào `.docsync/Trash` trong WIP.
+Một file có mặt ở cả hai bảng chỉ được tính một lần trong lượt chọn.
 Nhật ký phân loại hiển thị đích đổi tên hoặc vị trí trong thùng rác để tìm lại.
 
 Trong **Cài đặt**, nhập đường dẫn của thư mục đã tồn tại rồi bấm **Lưu thư mục**.

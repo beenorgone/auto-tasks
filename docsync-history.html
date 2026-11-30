@@ -1,9 +1,7 @@
-<!doctype html>
-<html lang="vi"><head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Lịch sử phân loại hôm nay · DocSync</title>
+<section id="history-section" class="history-area" aria-label="Lịch sử xử lý">
 <style>
+@scope (#history-section) {
+
 *{box-sizing:border-box}body{margin:0;background:#fffbfe;color:#201d26;font:15px/1.45 Roboto,Arial,sans-serif}
 main{max-width:1240px;margin:auto;padding:28px 22px 48px}h1{margin:0;font-size:clamp(27px,5vw,40px);letter-spacing:-.035em}
 .heading{display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between;align-items:center;margin-bottom:16px}
@@ -21,6 +19,7 @@ main{max-width:1240px;margin:auto;padding:28px 22px 48px}h1{margin:0;font-size:c
 .table-wrap{overflow:auto;background:#fff;border:1px solid #e7dfea;border-radius:14px}
 table{border-collapse:collapse;width:100%;text-align:left;min-width:640px}th,td{padding:11px 13px;border-bottom:1px solid #e7dfea;vertical-align:top}
 th{font-size:13px;background:#f6effa}td{overflow-wrap:anywhere}tr:last-child td{border-bottom:0}
+th:first-child,td:first-child{white-space:nowrap;min-width:118px}
 td:nth-child(2){max-width:390px}td:nth-child(4){max-width:360px}small{display:block;color:#655c72;margin-top:3px;font-size:12px}
 .chip{display:inline-block;white-space:nowrap;font-size:12px;font-weight:600;padding:3px 9px;border-radius:20px}
 .moved{color:#205e37;background:#e4f3e9}.review{color:#795112;background:#fff1d8}
@@ -31,9 +30,11 @@ td:nth-child(2){max-width:390px}td:nth-child(4){max-width:360px}small{display:bl
 .decision-actions{display:flex;justify-content:flex-end;gap:8px}.decision-actions [type=submit]{background:#6750a4;color:#fff}.decision-actions button:disabled{opacity:.55}
 #decision-error{color:#8c1d18}#file-action-status:not(:empty){margin:0 0 12px;color:#205e37}
 @media(max-width:650px){main{padding:20px 13px 36px}}
-</style></head><body>
-<main>
-<div class="heading"><div><h1>Lịch sử phân loại hôm nay</h1><p id="history-summary">__DAY__ · __SUMMARY__</p></div><a class="button" href="/history">Làm mới</a></div>
+
+}
+</style>
+
+<div class="heading"><div><h2>Lịch sử xử lý</h2><p id="history-summary">__DAY__ · __SUMMARY__</p></div><button type="button" class="secondary" id="history-refresh">Làm mới lịch sử</button></div>
 <section class="command-panel" aria-label="Chạy phân loại">
 <form id="classification-command" data-token="__DOCSYNC_TOKEN__">
 <label for="command">Lệnh phân loại</label>
@@ -48,9 +49,9 @@ td:nth-child(2){max-width:390px}td:nth-child(4){max-width:360px}small{display:bl
 <details id="run-details" hidden><summary>Nhật ký chạy</summary><pre id="run-log"></pre></details>
 </section>
 <p id="file-action-status" role="status"></p>
-__FILE_ACTIONS__
+
 <div class="table-wrap" role="region" aria-label="Lịch sử phân loại theo file" tabindex="0">
-<table><thead><tr><th scope="col">Giờ</th><th scope="col">File nguồn</th><th scope="col">Nhóm</th><th scope="col">Đích</th><th scope="col">Kết quả</th><th scope="col">Thao tác</th></tr></thead>
+<table><thead><tr><th scope="col">Thời gian</th><th scope="col">File nguồn</th><th scope="col">Nhóm</th><th scope="col">Đích</th><th scope="col">Kết quả</th><th scope="col">Thao tác</th></tr></thead>
 <tbody id="history-rows">__ROWS__</tbody></table>
 </div>
 <dialog class="decision" id="file-decision" aria-labelledby="decision-title">
@@ -64,7 +65,5 @@ __FILE_ACTIONS__
     <div class="decision-actions"><button type="button" id="cancel-decision">Hủy</button><button type="submit">Lưu lựa chọn</button></div>
   </form>
 </dialog>
-</main>
-<script src="/assets/file-actions.js" defer></script>
-<script src="/assets/history.js" defer></script>
-</body></html>
+
+</section>

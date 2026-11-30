@@ -12,7 +12,7 @@ import time
 from docsync_layout import CATEGORY_TARGETS, TOPICS
 from docsync_paths import state_directory
 from docsync_core import WIP
-from docsync_daily import automatic_state, file_token
+from docsync_daily import automatic_state, file_token, date_range
 from docsync_file_actions import audit_file, selection_for
 import docsync_topics as topics
 import docsync_workflows as workflows
@@ -36,15 +36,15 @@ def organizer_events(state, day):
                 route, separator, group = text.removeprefix('Managed route: ').rpartition(' [category=')
                 source, arrow, destination = route.partition(' -> ')
                 if separator and arrow:
-                    yield match['at'][11:], source, destination, group[:-1], True
+                    yield match['at'], source, destination, group[:-1], True
             elif text.startswith('REVIEW: ') and text.endswith(']'):
                 source, separator, fields = text.removeprefix('REVIEW: ').rpartition(' [')
                 if separator:
                     parts = fields[:-1].split('\t')
-                    yield match['at'][11:], source, parts[2] if len(parts) > 2 else '', parts[0], False
+                    yield match['at'], source, parts[2] if len(parts) > 2 else '', parts[0], False
 
 
-def purchase_events(state, day):
+def purchase_events(state, day, end_day=None):
     path = state / 'purchase-months.jsonl'
     if not path.is_file():
         return
@@ -55,21 +55,21 @@ def purchase_events(state, day):
                 if row.get('status') != 'completed':
                     continue
                 at = dt.datetime.fromisoformat(row['time']).astimezone()
-                if at.date() == day:
-                    yield at.strftime('%H:%M:%S'), str(row['source']), str(row['destination']), 'purchasing', True
+                if day <= at.date() <= (end_day or day):
+                    yield at.isoformat(), str(row['source']), str(row['destination']), 'purchasing', True
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
 
 
-def topic_events(root, records, day):
+def topic_events(root, records, day, end_day=None):
     for relative, record in records.items():
         if record.get('origin') != 'web' or record.get('workspace') != str(root):
             continue
         at = dt.datetime.fromtimestamp(record['decided']).astimezone()
-        if at.date() != day:
+        if not day <= at.date() <= (end_day or day):
             continue
         destination = record['destination']
-        yield (at.strftime('%H:%M:%S'), str(root / relative), str(root / destination) if destination else '',
+        yield (at.isoformat(), str(root / relative), str(root / destination) if destination else '',
                record['topic'], True if destination else None)
 
 
@@ -85,25 +85,28 @@ def file_action_events(root, day):
                     continue
                 at = dt.datetime.fromisoformat(row['time']).astimezone()
                 if at.date() == day:
-                    yield (at.strftime('%H:%M:%S'), str(root / row['source']), str(root / row['destination']),
+                    yield (at.isoformat(), str(root / row['source']), str(root / row['destination']),
                            '', row['action'])
             except (ValueError, TypeError, KeyError):
                 continue
 
 
-def list_today(state, day, *, root=None, records=None):
+def list_today(state, day, *, root=None, records=None, end_day=None):
     """Keep the last recorded classification per source, including manual-review outcomes."""
     latest = {}
-    sources = [organizer_events(state, day), purchase_events(state, day)]
+    last = end_day or day
+    days = [day + dt.timedelta(days=offset) for offset in range((last - day).days + 1)]
+    sources = [organizer_events(state, current) for current in days]
+    sources.append(purchase_events(state, day, last))
     if root is not None:
-        sources.append(topic_events(root, records if records is not None else topics.read_records(state), day))
-        sources.append(file_action_events(root, day))
+        sources.append(topic_events(root, records if records is not None else topics.read_records(state), day, last))
+        sources.extend(file_action_events(root, current) for current in days)
     for events in sources:
         for row in events:
             at, source, _, _, _ = row
-            if source not in latest or latest[source][0] <= at:
+            if source not in latest or dt.datetime.fromisoformat(latest[source][0]).timestamp() <= dt.datetime.fromisoformat(at).timestamp():
                 latest[source] = row
-    return sorted(latest.values(), reverse=True)
+    return sorted(latest.values(), key=lambda row: (dt.datetime.fromisoformat(row[0]).timestamp(), row[1]), reverse=True)
 
 
 def review_button(root, source, key, records):
@@ -129,9 +132,10 @@ def decide(root, state, key, payload):
     if not isinstance(token, str) or not re.fullmatch(r'[a-f0-9]{64}', token):
         raise ValueError('Làm mới lịch sử rồi chọn lại file.')
     path = topics.review_file(root, relative)
+    start, end = date_range(payload.get('start', ''), payload.get('end', ''))
     if not any(source == str(path) and moved in (False, None)
-               for _, source, _, _, moved in list_today(state, dt.date.today(), root=root)[:MAX_ROWS]):
-        raise ValueError('File không còn chờ duyệt trong lịch sử hôm nay.')
+               for _, source, _, _, moved in list_today(state, start, root=root, end_day=end)[:MAX_ROWS]):
+        raise ValueError('File không còn chờ duyệt trong khoảng ngày đã chọn.')
 
     def verify(source):
         info = source.stat()
@@ -144,11 +148,11 @@ def decide(root, state, key, payload):
     return {'destination': destination}
 
 
-def render_today(root, template, *, day=None, state=None, key=None):
-    current = day or dt.date.today()
+def render_today(root, template, *, day=None, end_day=None, state=None, key=None):
+    current, last = date_range((day or dt.date.today()).isoformat(), end_day.isoformat() if end_day else '')
     state = state or state_directory()
     records = topics.read_records(state)
-    history = list_today(state, current, root=root, records=records)
+    history = list_today(state, current, root=root, records=records, end_day=last)
     labels = {item['id']: item['label'] for item in WIP.load_rules(root)['categories']}
     table_rows = []
     selected_paths = set()
@@ -170,13 +174,13 @@ def render_today(root, template, *, day=None, state=None, key=None):
             checkbox = ('<input type="checkbox" data-file-select aria-label="Chọn ' + escape(selectable['name'])
                         + '" data-file="' + escape(json.dumps(selectable, ensure_ascii=False)) + '"> ')
         table_rows.append(
-            f'<tr><td>{escape(at[:5])}</td><td>{checkbox}<strong>{escape(Path(source).name)}</strong>'
+            f'<tr><td>{escape(dt.datetime.fromisoformat(at).strftime("%d/%m/%Y %H:%M"))}</td><td>{checkbox}<strong>{escape(Path(source).name)}</strong>'
             f'<small>{escape(source)}</small></td><td>{escape(group or "Chưa rõ")}</td>'
             f'<td>{escape(str(location) if location else "—")}</td>'
             f'<td><span class="chip {"moved" if moved else "review"}">{status}</span></td><td>{action}</td></tr>'
         )
     if not table_rows:
-        table_rows.append('<tr><td colspan="6">Chưa ghi nhận lượt phân loại hôm nay.</td></tr>')
+        table_rows.append('<tr><td colspan="6">Chưa ghi nhận lượt phân loại trong khoảng ngày này.</td></tr>')
     counts = Counter(row[4] for row in history)
     summary = f'{counts[True]} đã chuyển · {counts[False]} chờ duyệt'
     if counts[None]:
@@ -188,5 +192,5 @@ def render_today(root, template, *, day=None, state=None, key=None):
         summary += f' · Hiện {MAX_ROWS} mục gần nhất'
     options = ''.join(f'<option value="{choice}">{escape(label)}</option>' for choice, label in TOPICS.items())
     options += f'<option value="{topics.HOLD}" data-hold="true">Giữ lại</option>'
-    return (template.replace('__TOPICS__', options).replace('__DAY__', current.strftime('%d/%m/%Y'))
+    return (template.replace('__TOPICS__', options).replace('__DAY__', current.strftime('%d/%m/%Y') + (' – ' + last.strftime('%d/%m/%Y') if last != current else ''))
             .replace('__SUMMARY__', summary).replace('__ROWS__', ''.join(table_rows)))

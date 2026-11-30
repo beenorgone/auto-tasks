@@ -86,8 +86,8 @@ if "dashboard" in sys.argv:
         self.assertNotIn("Open Kanban", markup)
         self.assertIn(">Áp dụng thay đổi</button>", markup)
         self.assertNotIn("confirm('Apply", markup)
-        app_markup = APP.add_app_tabs(markup.encode(), "/history").decode()
-        self.assertIn('href="/history" aria-current="page">Lịch sử hôm nay', app_markup)
+        app_markup = APP.add_app_tabs(markup.encode(), "/day").decode()
+        self.assertIn('href="/day" aria-current="page">File & lịch sử', app_markup)
         self.assertNotIn('href="/kanban"', app_markup)
         english = APP.page("unit-test-token", "en")
         self.assertIn("<html lang='en'>", english)
@@ -120,7 +120,7 @@ if "dashboard" in sys.argv:
                     thread.start()
                     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
                     try:
-                        connection.request("GET", "/history")
+                        connection.request("GET", "/day")
                         response = connection.getresponse()
                         self.assertEqual(200, response.status)
                         markup = response.read().decode()
@@ -149,6 +149,41 @@ if "dashboard" in sys.argv:
                             self.assertEqual(mode, snapshot["mode"])
                             self.assertIn("--no-sync", snapshot["logs"][0])
                             self.assertEqual(mode == "preview", "--dry-run" in snapshot["logs"][0])
+                    finally:
+                        connection.close()
+                        server.shutdown()
+                        thread.join()
+
+    def test_combined_tab_range_and_legacy_history_redirect(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = self.make_state(temporary)
+            with patch.object(APP, 'APP_STATE', state), patch.dict(os.environ, {'STATE_DIR': temporary}):
+                with APP.ThreadingHTTPServer(('127.0.0.1', 0), APP.AppHandler) as server:
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+                    try:
+                        for url in ('/day?date=2026-11-01&end=2026-11-03', '/api/history?date=2026-11-01&end=2026-11-03'):
+                            connection.request('GET', url)
+                            response = connection.getresponse()
+                            self.assertEqual(200, response.status)
+                            markup = response.read().decode()
+                            self.assertIn('01/11/2026 – 03/11/2026', markup)
+                            self.assertIn('id="classification-command"', markup)
+                            if url.startswith('/day'):
+                                for control in ('files', 'history-rows', 'file-bulk', 'picker', 'end-date'):
+                                    self.assertEqual(1, markup.count(f'id="{control}"'))
+                                self.assertNotIn('href="/history"', markup)
+                        connection.request('GET', '/history?date=2026-11-01&end=2026-11-03')
+                        response = connection.getresponse()
+                        self.assertEqual(303, response.status)
+                        self.assertEqual('/day?date=2026-11-01&end=2026-11-03', response.getheader('Location'))
+                        response.read()
+                        for route in ('/day', '/api/day', '/api/history'):
+                            connection.request('GET', route + '?date=2026-11-03&end=2026-11-01')
+                            response = connection.getresponse()
+                            self.assertEqual(400, response.status)
+                            response.read()
                     finally:
                         connection.close()
                         server.shutdown()

@@ -1,3 +1,4 @@
+(() => {
 const token = document.querySelector('meta[name="docsync-token"]').content;
 const byId = id => document.getElementById(id);
 const picker = byId('picker');
@@ -35,7 +36,7 @@ function renderRows(files) {
   body.replaceChildren();
   if (!files.length) {
     const row = element('tr', '', 'empty-row');
-    const cell = element('td', 'Chưa có file trong ngày này.', 'empty');
+    const cell = element('td', 'Chưa có file trong khoảng ngày này.', 'empty');
     cell.colSpan = 5;
     row.append(cell);
     body.append(row);
@@ -55,7 +56,7 @@ function renderRows(files) {
     if (item.path !== item.name) file.append(element('p', item.path, 'file-detail'));
     const category = element('td');
     category.append(element('span', item.category, 'chip'));
-    const time = new Date(item.time).toLocaleTimeString('vi-VN', {hour:'2-digit', minute:'2-digit'});
+    const time = new Date(item.time).toLocaleString('vi-VN', {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'});
     const size = item.size < 1024 ? item.size + ' B'
       : new Intl.NumberFormat('vi-VN', {maximumFractionDigits:1}).format(item.size / 1024) + ' KB';
     const action = element('td');
@@ -80,11 +81,12 @@ async function list(page = 1) {
   const revision = ++listing;
   message('list-message', 'Đang đọc file…');
   try {
-    const query = new URLSearchParams({date:byId('date').value, page});
+    const query = new URLSearchParams({date:byId('date').value, end:byId('end-date').value, page});
     const data = await api('/api/day?' + query);
     if (revision !== listing) return;
     currentPage = data.page;
     byId('date').value = data.day;
+    byId('end-date').value = data.end_day;
     byId('total').textContent = data.total.toLocaleString('vi-VN') + ' file';
     byId('pagination').hidden = data.pages <= 1;
     byId('page').textContent = data.page + ' / ' + data.pages;
@@ -259,9 +261,30 @@ picker.addEventListener('close', () => {
   if (opener?.isConnected) opener.focus();
   else if (file) [...byId('files').querySelectorAll('button')].find(button => button.getAttribute('aria-label') === 'Gắn vào ERP ' + file.name)?.focus();
 });
-byId('date').onchange = () => list();
-byId('refresh').onclick = () => list(currentPage);
+const localToday = new Date().toLocaleDateString('sv-SE');
+const initial = new URLSearchParams(location.search);
+byId('date').value = initial.get('date') || localToday;
+byId('end-date').value = initial.get('end') || byId('date').value;
+window.refreshDocSyncFiles = async (page = currentPage) => {
+  ++listing;
+  window.DocSyncHistory?.cancel();
+  if (!byId('date').value || !byId('end-date').value || byId('date').value > byId('end-date').value
+      || (Date.parse(byId('end-date').value) - Date.parse(byId('date').value)) / 86400000 > 365) {
+    message('list-message', 'Chọn ngày bắt đầu và kết thúc hợp lệ, tối đa 366 ngày.', true);
+    return;
+  }
+  const results = await Promise.allSettled([list(page), window.DocSyncHistory?.refresh()]);
+  if (results.some(result => result.status === 'rejected')) message('list-message', 'Không đọc được lịch sử. Bấm Làm mới để thử lại.', true);
+};
+byId('date').onchange = byId('end-date').onchange = () => window.refreshDocSyncFiles(1);
+byId('today').onclick = () => {
+  byId('date').value = byId('end-date').value = new Date().toLocaleDateString('sv-SE');
+  window.refreshDocSyncFiles(1);
+};
+byId('refresh').onclick = () => window.refreshDocSyncFiles();
 byId('previous').onclick = () => list(currentPage - 1);
 byId('next').onclick = () => list(currentPage + 1);
-setupDocSyncFileActions(byId('files'), token, () => list(currentPage));
-list();
+setupDocSyncFileActions(document.querySelector('main'), token, () => window.refreshDocSyncFiles());
+window.addEventListener('DOMContentLoaded', () => window.refreshDocSyncFiles(1));
+
+})();

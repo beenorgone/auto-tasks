@@ -82,13 +82,24 @@ def automatic_activity(root, files):
                 if paths[row['path']] == row['signature']}
 
 
-def list_day(root, key, date_text='', page=1):
+def date_range(start_text='', end_text=''):
+    """Validate an inclusive local date range before scanning files or journals."""
+    if not isinstance(start_text, str) or not isinstance(end_text, str):
+        raise ValueError('Chọn khoảng ngày hợp lệ.')
+    start = dt.date.fromisoformat(start_text) if start_text else dt.date.today()
+    end = dt.date.fromisoformat(end_text) if end_text else start
+    if end < start or (end - start).days > 365 or end == dt.date.max:
+        raise ValueError('Chọn khoảng ngày hợp lệ, tối đa 366 ngày.')
+    return start, end
+
+
+def list_day(root, key, date_text='', page=1, *, end_text=''):
     """List WIP files touched on the chosen local day without changing the index."""
     if not root.is_dir():
         raise OSError('Không tìm thấy thư mục WIP & Reference.')
-    day = dt.date.fromisoformat(date_text) if date_text else dt.date.today()
+    day, last = date_range(date_text, end_text)
     start = int(dt.datetime.combine(day, dt.time.min).timestamp()) * 1_000_000_000
-    end = int(dt.datetime.combine(day + dt.timedelta(days=1), dt.time.min).timestamp()) * 1_000_000_000
+    end = int(dt.datetime.combine(last + dt.timedelta(days=1), dt.time.min).timestamp()) * 1_000_000_000
     rules = WIP.load_rules(root)
     labels = {category['id']: category['label'] for category in rules['categories']}
     files = [(relative, info) for relative, info in available_files(root, rules)
@@ -117,7 +128,7 @@ def list_day(root, key, date_text='', page=1):
             'activity': activity.get(relative.as_posix()),
             'token': file_token(key, relative, info),
         })
-    return {'day': day.isoformat(), 'page': page, 'pages': total_pages, 'total': len(files),
+    return {'day': day.isoformat(), 'end_day': last.isoformat(), 'page': page, 'pages': total_pages, 'total': len(files),
             'files': rows, 'configured': workflows.credential_configured(for_erp=True)}
 
 

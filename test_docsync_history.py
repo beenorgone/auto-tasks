@@ -42,6 +42,25 @@ class HistoryTests(unittest.TestCase):
             self.assertNotIn('classify-file', markup)
             self.assertTrue(topics.read_records(state)[source.name]['notified'])
 
+    def test_range_orders_events_across_days_and_can_resolve_older_pending_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, state, source, key, payload = self.pending_file(temporary)
+            today = dt.date.today()
+            yesterday = today - dt.timedelta(days=1)
+            (state / 'logs' / f'{today}.log').unlink()
+            (state / 'logs' / f'{yesterday}.log').write_text(
+                f'{yesterday} 23:59:00 [INFO] REVIEW: {source} [needs_review\t0\t\treview_only]\n', encoding='utf-8')
+            (state / 'logs' / f'{today}.log').write_text(
+                f'{today} 00:01:00 [INFO] Managed route: /incoming/new.pdf -> /archive/new.pdf [category=qc]\n', encoding='utf-8')
+            markup = history.render_today(root, '__ROWS__ __SUMMARY__', day=yesterday, end_day=today, state=state, key=key)
+            self.assertLess(markup.index('new.pdf'), markup.index(source.name))
+            self.assertIn('1 đã chuyển · 1 chờ duyệt', markup)
+            self.assertIn(yesterday.strftime('%d/%m/%Y'), markup)
+            with self.assertRaises(ValueError):
+                history.decide(root, state, key, payload)
+            result = history.decide(root, state, key, {**payload, 'start': str(yesterday), 'end': str(today)})
+            self.assertEqual('QC/' + source.name, result['destination'])
+
     def test_changed_files_collisions_and_automatic_reports_do_not_move(self):
         with tempfile.TemporaryDirectory() as temporary:
             root, state, source, key, payload = self.pending_file(temporary)

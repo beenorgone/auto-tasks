@@ -40,7 +40,7 @@ LOCAL_HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
 MAX_LOG_LINES = 400
 DAY_ACTIONS = {f"/api/day/{action}": action for action in ("credential", "types", "targets", "record", "attach")}
-TABS = (("/", "Tổng quan"), ("/day", "File trong ngày"), ("/history", "Lịch sử hôm nay"),
+TABS = (("/", "Tổng quan"), ("/day", "File & lịch sử"),
         ("/telegram", "Telegram"), ("/workflows", "Workflows"), ("/settings", "Cài đặt"))
 APP_ASSETS = {"/assets/telegram.js": ("docsync-telegram-inbox.js", "text/javascript"),
               "/assets/telegram.css": ("docsync-telegram-inbox.css", "text/css"),
@@ -194,7 +194,7 @@ APP_STATE = RunState()
 
 def add_app_tabs(document: bytes, current: str, language: str = "vi") -> bytes:
     links = []
-    english = ("Overview", "Daily files", "Today's history", "Telegram", "Workflows", "Settings")
+    english = ("Overview", "Files & history", "Telegram", "Workflows", "Settings")
     for (url, label), translated in zip(TABS, english):
         active = ' aria-current="page"' if url == current else ''
         href = '/?lang=en' if url == '/' and language == 'en' else url
@@ -207,6 +207,14 @@ def add_app_tabs(document: bytes, current: str, language: str = "vi") -> bytes:
     if not main:
         before, main, after = document, b"", b""
     return before + header.encode("utf-8") + main + after
+
+
+def history_markup(start='', end=''):
+    first, last = daily.date_range(start, end)
+    template = (APP_ROOT / "docsync-history.html").read_text(encoding="utf-8")
+    options = "".join(f'<option value="{escape(command)}"></option>' for command in HISTORY_COMMANDS)
+    template = template.replace("__DOCSYNC_TOKEN__", escape(APP_STATE.csrf_token)).replace("__COMMAND_OPTIONS__", options)
+    return render_today(APP_STATE.year_root, template, day=first, end_day=last, key=APP_STATE.file_key)
 
 
 def file_actions_markup():
@@ -228,7 +236,7 @@ OVERVIEW_LABELS = {
     'Index root files and configured WIP folders with the canonical rules.': ('Cập nhật chỉ mục trong các thư mục WIP đã cấu hình.', 'Index root files and configured WIP folders with the canonical rules.'),
     'Review files and resolve items that require a human decision.': ('Chọn cách xử lý cho các file đang chờ duyệt.', 'Review files and resolve items that require a human decision.'),
     'Apply managed routes and accounting rules, then verify the results.': ('Áp dụng quy tắc chuyển file và kế toán, rồi kiểm tra kết quả.', 'Apply managed routes and accounting rules, then verify the results.'),
-    'Check the outcome and today’s classification history.': ('Kiểm tra kết quả trong Lịch sử hôm nay.', 'Check the outcome and today’s classification history.'),
+    'Check the outcome and today’s classification history.': ('Kiểm tra kết quả trong File & lịch sử.', 'Check the outcome and today’s classification history.'),
     'Safe preview': ('Xem trước phân loại', 'Safe preview'),
     'Runs the organizer with <code>--dry-run --plan-managed-rules --no-sync</code>, then refreshes the WIP index. Source documents are not moved, renamed, copied, or deleted.': ('Xem thao tác dự kiến và cập nhật chỉ mục WIP. File nguồn giữ nguyên vị trí.', 'Runs the organizer with <code>--dry-run --plan-managed-rules --no-sync</code>, then refreshes the WIP index. Source documents are not moved, renamed, copied, or deleted.'),
     'Preview routing': ('Xem trước', 'Preview routing'),
@@ -362,13 +370,23 @@ class AppHandler(BaseHTTPRequestHandler):
             body = page(APP_STATE.csrf_token, language).encode("utf-8")
             self.send_document(HTTPStatus.OK, add_app_tabs(body, "/", language))
             return
-        if self.path in TAB_TEMPLATES:
-            filename = TAB_TEMPLATES[self.path]
+        if path in TAB_TEMPLATES:
+            filename = TAB_TEMPLATES[path]
             template = (APP_ROOT / filename).read_text(encoding="utf-8")
+            if "__HISTORY__" in template:
+                try:
+                    params = parse_qs(query, max_num_fields=4)
+                    template = template.replace("__HISTORY__", history_markup(params.get("date", [""])[0], params.get("end", [""])[0]))
+                except (ValueError, OverflowError):
+                    self.send_json(HTTPStatus.BAD_REQUEST, {"message": "Chọn khoảng ngày hợp lệ, tối đa 366 ngày."})
+                    return
+                except OSError:
+                    self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"message": "Không đọc được nhật ký phân loại trên máy."})
+                    return
             if "__FILE_ACTIONS__" in template:
                 template = template.replace("__FILE_ACTIONS__", file_actions_markup())
             body = template.replace("__DOCSYNC_TOKEN__", json.dumps(APP_STATE.csrf_token)).encode("utf-8")
-            self.send_document(HTTPStatus.OK, add_app_tabs(body, self.path))
+            self.send_document(HTTPStatus.OK, add_app_tabs(body, path))
             return
         if self.path == "/api/telegram/items":
             self.telegram_reply()
@@ -387,34 +405,34 @@ class AppHandler(BaseHTTPRequestHandler):
             try:
                 params = parse_qs(query, max_num_fields=4)
                 result = daily.list_day(APP_STATE.year_root, APP_STATE.file_key, params.get("date", [""])[0],
-                                        int(params.get("page", ["1"])[0]))
+                                        int(params.get("page", ["1"])[0]), end_text=params.get("end", [""])[0])
                 self.send_json(HTTPStatus.OK, result)
             except (ValueError, OverflowError):
-                self.send_json(HTTPStatus.BAD_REQUEST, {"message": "Chọn ngày hoặc trang hợp lệ."})
+                self.send_json(HTTPStatus.BAD_REQUEST, {"message": "Chọn khoảng ngày (tối đa 366 ngày) hoặc trang hợp lệ."})
             except (OSError, sqlite3.Error):
                 self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"message": "Không đọc được danh sách WIP trên máy."})
             return
         if self.path == "/api/workflows":
             self.workflow_reply()
             return
-        if self.path == "/kanban":
+        if path in ("/kanban", "/history"):
             self.send_response(HTTPStatus.SEE_OTHER)
-            self.send_header("Location", "/history")
+            self.send_header("Location", "/day" + ("?" + query if query else ""))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if self.path == "/history":
+        if path == "/api/history":
             try:
-                template = (APP_ROOT / "docsync-history.html").read_text(encoding="utf-8")
-                options = "".join(f'<option value="{escape(command)}"></option>' for command in HISTORY_COMMANDS)
-                template = (template.replace("__DOCSYNC_TOKEN__", escape(APP_STATE.csrf_token))
-                            .replace("__COMMAND_OPTIONS__", options).replace("__FILE_ACTIONS__", file_actions_markup()))
-                body = render_today(APP_STATE.year_root, template, key=APP_STATE.file_key).encode("utf-8")
+                params = parse_qs(query, max_num_fields=4)
+                body = history_markup(params.get("date", [""])[0], params.get("end", [""])[0]).encode("utf-8")
+            except (ValueError, OverflowError):
+                self.send_json(HTTPStatus.BAD_REQUEST, {"message": "Chọn khoảng ngày hợp lệ, tối đa 366 ngày."})
+                return
             except OSError:
                 self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"message": "Không đọc được nhật ký phân loại trên máy."})
                 return
-            self.send_document(HTTPStatus.OK, add_app_tabs(body, self.path))
+            self.send_document(HTTPStatus.OK, body)
             return
         if self.path == "/api/overview":
             self.send_json(HTTPStatus.OK, APP_STATE.overview())

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>File trong ngày · DocSync</title>
+<title>File &amp; lịch sử · DocSync</title>
 <meta name="docsync-token" content=__DOCSYNC_TOKEN__>
 <style>
 :root{color-scheme:light;--ink:#201d26;--muted:#61586a;--line:#e7dfea;--surface:#fffbfe;--tonal:#eee5fb;--primary:#564089;--good:#245e38;--error:#9b231d}
@@ -27,20 +27,21 @@ thead{background:#f6effa}th{font-size:13px}.file-name,.file-detail{overflow-wrap
 dialog{width:min(620px,calc(100vw - 26px));max-height:calc(100dvh - 26px);overflow:auto;padding:22px;border:1px solid var(--line);border-radius:20px;background:var(--surface);color:var(--ink)}
 dialog::backdrop{background:#221b30aa}.destination{display:grid;gap:12px;margin:16px 0}.destination label:not(.check){display:grid;gap:5px}.lookup{display:flex;gap:8px;align-items:end}.lookup label{flex:1}.lookup button{flex-shrink:0}.check{display:flex;align-items:center;gap:8px}
 .actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:12px}#file-selected{overflow-wrap:anywhere}
+.history-area{margin-top:32px;padding-top:24px;border-top:1px solid var(--line)}
 [hidden]{display:none!important}
 @media(max-width:650px){
   main{padding:18px 13px 34px}.toolbar p{margin-left:0}.surface{background:transparent;border:0}
-  thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
-  table,tbody{display:block}tbody tr{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;background:white;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;padding:11px}
-  tbody td{border:0;padding:0;min-width:0}tbody td:first-child,tbody td:last-child{grid-column:1/-1}
-  tbody td:last-child{padding-top:3px}.pagination{justify-content:center}.empty-row{display:block}dialog{padding:16px}
+  .surface thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+  .surface table,.surface tbody{display:block}.surface tbody tr{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;background:white;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;padding:11px}
+  .surface tbody td{border:0;padding:0;min-width:0}.surface tbody td:first-child,.surface tbody td:last-child{grid-column:1/-1}
+  .surface tbody td:last-child{padding-top:3px}.pagination{justify-content:center}.empty-row{display:block}dialog{padding:16px}
 }
 </style>
 </head>
 <body>
 <main>
-  <h1>File trong ngày</h1>
-  <p>File mới, vừa chuyển hoặc vừa cập nhật trong WIP &amp; Reference.</p>
+  <h1>File &amp; lịch sử</h1>
+  <p>Chọn khoảng ngày để xem file mới, vừa chuyển hoặc vừa cập nhật và lịch sử xử lý trong WIP &amp; Reference.</p>
   <details class="account" id="account">
     <summary id="account-summary">Tài khoản gửi ERP</summary>
     <form id="credential">
@@ -53,14 +54,17 @@ dialog::backdrop{background:#221b30aa}.destination{display:grid;gap:12px;margin:
     <p id="account-message" class="message" role="status"></p>
   </details>
   <div class="toolbar">
-    <label for="date">Ngày<input id="date" type="date"></label>
+    <label for="date">Từ ngày<input id="date" type="date"></label>
+    <label for="end-date">Đến ngày<input id="end-date" type="date"></label>
+    <button type="button" class="secondary" id="today">Hôm nay</button>
     <button type="button" class="secondary" id="refresh">Làm mới</button>
     <p id="total"></p>
   </div>
   <p class="message" id="list-message" role="status">Đang đọc file…</p>
   __FILE_ACTIONS__
+  <h2>File trong khoảng ngày</h2>
   <div class="surface">
-    <table aria-label="Các file trong ngày">
+    <table aria-label="Các file trong khoảng ngày">
       <thead><tr><th scope="col">File</th><th scope="col">Phân loại</th><th scope="col">Thời gian</th><th scope="col">Dung lượng</th><th scope="col">Thao tác</th></tr></thead>
       <tbody id="files"></tbody>
     </table>
@@ -69,6 +73,7 @@ dialog::backdrop{background:#221b30aa}.destination{display:grid;gap:12px;margin:
     <button type="button" class="secondary" id="previous">Trang trước</button><span id="page"></span>
     <button type="button" class="secondary" id="next">Trang sau</button>
   </div>
+  __HISTORY__
 </main>
 <dialog id="picker" aria-labelledby="picker-title">
   <h2 id="picker-title">Gắn file vào ERP</h2>
@@ -91,5 +96,6 @@ dialog::backdrop{background:#221b30aa}.destination{display:grid;gap:12px;margin:
 </dialog>
 <script src="/assets/file-actions.js" defer></script>
 <script src="/assets/day.js" defer></script>
+<script src="/assets/history.js" defer></script>
 </body>
 </html>

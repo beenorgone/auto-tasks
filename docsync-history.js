@@ -1,3 +1,4 @@
+(() => {
 'use strict';
 
 const form = document.querySelector('#classification-command');
@@ -14,6 +15,7 @@ const cancelDecision = document.querySelector('#cancel-decision');
 const submitDecision = decisionForm.querySelector('[type=submit]');
 const fileStatus = document.querySelector('#file-action-status');
 let selectedFile;
+let historyRevision = 0;
 
 function showStatus(message, error = false) {
     status.textContent = message;
@@ -21,9 +23,12 @@ function showStatus(message, error = false) {
 }
 
 async function refreshHistory() {
-    const response = await fetch('/history');
+    const revision = ++historyRevision;
+    const query = new URLSearchParams({date: document.querySelector('#date').value, end: document.querySelector('#end-date').value});
+    const response = await fetch('/api/history?' + query, {cache: 'no-store'});
     if (!response.ok) throw new Error();
     const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    if (revision !== historyRevision) return;
     const summary = page.querySelector('#history-summary');
     const rows = page.querySelector('#history-rows');
     if (!summary || !rows) throw new Error();
@@ -46,7 +51,7 @@ async function reportRun(data, follow) {
     let historyFailed = false;
     if (follow && data.mode === 'apply') {
         try {
-            await refreshHistory();
+            await window.refreshDocSyncFiles();
         } catch {
             message += ' Bấm Làm mới để tải lại bảng.';
             historyFailed = true;
@@ -93,7 +98,8 @@ form.addEventListener('submit', async event => {
 });
 
 refreshStatus();
-setupDocSyncFileActions(document.querySelector('#history-rows'), form.dataset.token, refreshHistory);
+window.DocSyncHistory = {refresh: refreshHistory, cancel: () => ++historyRevision};
+document.querySelector('#history-refresh').onclick = () => window.refreshDocSyncFiles();
 
 document.querySelector('#history-rows').addEventListener('click', event => {
     const rowButton = event.target.closest('.classify-file');
@@ -128,7 +134,7 @@ decisionForm.addEventListener('submit', async event => {
         const response = await fetch('/api/history/classify', {
             method: 'POST',
             headers: {'Content-Type': 'application/json', 'X-CSRF-Token': form.dataset.token},
-            body: JSON.stringify({path: selectedFile.relative, token: selectedFile.token, topic: topic.value})
+            body: JSON.stringify({path: selectedFile.relative, token: selectedFile.token, topic: topic.value, start: document.querySelector('#date').value, end: document.querySelector('#end-date').value})
         });
         const data = await response.json();
         if (!response.ok) {
@@ -138,7 +144,7 @@ decisionForm.addEventListener('submit', async event => {
         decision.close();
         fileStatus.textContent = data.destination ? `Đã chuyển vào ${data.destination}.` : 'Đã giữ lại file.';
         try {
-            await refreshHistory();
+            await window.refreshDocSyncFiles();
         } catch {
             fileStatus.textContent += ' Bấm Làm mới để cập nhật bảng.';
         }
@@ -148,3 +154,5 @@ decisionForm.addEventListener('submit', async event => {
         submitDecision.disabled = cancelDecision.disabled = topic.disabled = false;
     }
 });
+
+})();

@@ -15,15 +15,16 @@ function setupDocSyncFileActions(body, token, refresh) {
         trash: ['Xóa file', 'Các file sẽ được chuyển vào thư mục .docsync/Trash trong WIP.']
     };
     const checkboxes = () => [...body.querySelectorAll('[data-file-select]')];
-    const selected = () => checkboxes().filter(box => box.checked);
+    const selected = () => [...new Map(checkboxes().filter(box => box.checked).map(box => [JSON.parse(box.dataset.file).path, box])).values()];
 
     function syncSelection() {
         const count = selected().length;
-        const total = checkboxes().length;
+        const total = new Set(checkboxes().map(box => JSON.parse(box.dataset.file).path)).size;
         id('all').disabled = !total;
         id('all').checked = Boolean(total) && count === Math.min(limit, total);
         id('all').indeterminate = count > 0 && !id('all').checked;
-        id('count').textContent = `${count} file đã chọn`;
+        const countLabel = `${count} file đã chọn`;
+        if (id('count').textContent !== countLabel) id('count').textContent = countLabel;
         id('open').disabled = !count || !id('action').value;
     }
     function result(text, error = false) {
@@ -36,15 +37,22 @@ function setupDocSyncFileActions(body, token, refresh) {
             event.target.checked = false;
             result(`Chọn tối đa ${limit} file mỗi lượt.`, true);
         }
+        const path = JSON.parse(event.target.dataset.file).path;
+        checkboxes().filter(box => JSON.parse(box.dataset.file).path === path).forEach(box => box.checked = event.target.checked);
         syncSelection();
     });
     id('all').addEventListener('change', event => {
         const checked = event.target.checked;
-        checkboxes().forEach((box, index) => box.checked = checked && index < limit);
+        const paths = new Set();
+        checkboxes().forEach(box => {
+            const path = JSON.parse(box.dataset.file).path;
+            if (paths.size < limit) paths.add(path);
+            box.checked = checked && paths.has(path);
+        });
         syncSelection();
     });
     id('action').addEventListener('change', syncSelection);
-    new MutationObserver(syncSelection).observe(body, {childList: true});
+    new MutationObserver(syncSelection).observe(body, {childList: true, subtree: true});
     syncSelection();
 
     id('open').addEventListener('click', () => {

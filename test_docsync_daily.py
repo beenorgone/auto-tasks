@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 import docsync_daily as daily
 import docsync_intake as intake
@@ -65,6 +66,24 @@ class DailyTests(unittest.TestCase):
         self.assertNotEqual(*(row['category'] for row in result['files']))
         yesterday = (dt.date.today() - dt.timedelta(days=1)).isoformat()
         self.assertEqual(daily.list_day(self.root, self.key, yesterday)['files'], [])
+
+    def test_range_includes_both_endpoints_and_keeps_pagination(self):
+        start = dt.date(2026, 11, 1)
+        last = dt.date(2026, 11, 3)
+        rows = []
+        for index, day in enumerate((start - dt.timedelta(days=1), start, last, last + dt.timedelta(days=1))):
+            stamp = int(dt.datetime.combine(day, dt.time(12)).timestamp()) * 1_000_000_000
+            info = SimpleNamespace(st_mtime_ns=stamp, st_ctime_ns=stamp, st_size=2, st_dev=1, st_ino=index)
+            rows.append((Path(f'file{index}.pdf'), info))
+        with patch.object(daily, 'available_files', return_value=rows), patch.object(daily, 'PAGE_SIZE', 1):
+            result = daily.list_day(self.root, self.key, start.isoformat(), end_text=last.isoformat())
+            self.assertEqual((2, 2, '2026-11-03'), (result['total'], result['pages'], result['end_day']))
+            self.assertEqual('file2.pdf', result['files'][0]['name'])
+            result = daily.list_day(self.root, self.key, start.isoformat(), 2, end_text=last.isoformat())
+            self.assertEqual('file1.pdf', result['files'][0]['name'])
+        for first, end in (('2026-11-03', '2026-11-01'), ('2025-01-01', '2026-11-03'), ('bad', '2026-11-01')):
+            with self.assertRaises(ValueError):
+                daily.list_day(self.root, self.key, first, end_text=end)
 
     def test_exact_destination_and_explicit_ai(self):
         for with_ai in (False, True):

@@ -37,7 +37,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(-
 .lower{display:grid;grid-template-columns:minmax(270px,1fr) minmax(0,1.75fr);gap:16px;margin-top:20px}
 form{display:grid;gap:8px;margin-top:10px}
 label{font-weight:600;font-size:13px}
-input{width:100%;border:1px solid #9a8ca5;border-radius:9px;background:white;color:var(--ink);padding:9px 10px;font:inherit}
+input,select{width:100%;border:1px solid #9a8ca5;border-radius:9px;background:white;color:var(--ink);padding:9px 10px;font:inherit}
 form button{justify-self:start;margin-top:4px}
 .feedback{min-height:24px;margin:8px 0 12px;color:var(--primary)}
 .feedback.error{color:#a2241e}
@@ -64,9 +64,14 @@ form button{justify-self:start;margin-top:4px}
   </section>
   <div class="lower">
     <section class="panel" aria-labelledby="credential-heading">
-      <h2 id="credential-heading">Tài khoản gửi EIM</h2>
+      <h2 id="credential-heading">Tài khoản gửi file</h2>
       <p id="credential-status"></p>
       <form id="credential">
+        <label for="site">Site nhận file</label>
+        <select id="site">
+          <option value="ivar">IVAR · EIM (đối soát GHTK)</option>
+          <option value="theanmarket">Theanmarket (đối soát Shopee)</option>
+        </select>
         <label for="user">Username WordPress</label>
         <input id="user" required maxlength="100" autocomplete="username">
         <label for="password">Application Password đã duyệt</label>
@@ -84,7 +89,7 @@ form button{justify-self:start;margin-top:4px}
 const token = __DOCSYNC_TOKEN__;
 const byId = id => document.getElementById(id);
 const stages = ['enabled', 'disabled', 'proposed'];
-const stateLabels = {checking:'Đang kiểm tra', running:'Đang gửi', retry:'Chờ thử lại', review:'Cần kiểm tra', done:'EIM đã nhận', paused:'Đã tạm dừng'};
+const stateLabels = {checking:'Đang kiểm tra', running:'Đang gửi', retry:'Chờ thử lại', review:'Cần kiểm tra', done:'Site đã nhận', paused:'Đã tạm dừng'};
 let pending = false;
 let lastData = '';
 
@@ -103,9 +108,9 @@ function draw(data) {
   if (lastData === serialized) return;
   lastData = serialized;
   for (const stage of stages) byId(stage).replaceChildren();
-  byId('credential-status').textContent = data.configured
-    ? 'Đã lưu trên máy. Lưu tài khoản khác sẽ tắt các luồng gửi để bạn bật lại.'
-    : 'Lưu thông tin một lần để watcher có thể gửi file khi bạn bật luồng.';
+  byId('credential-status').textContent =
+    `IVAR: ${data.configured ? 'đã lưu' : 'chưa lưu'} · Theanmarket: ${data.configured_thean ? 'đã lưu' : 'chưa lưu'}. `
+    + 'Mỗi site một Application Password riêng; lưu lại tài khoản của site nào sẽ tắt luồng gửi của site đó để bạn bật lại.';
   for (const workflow of data.workflows) {
     const stage = workflow.enabled === null ? 'proposed' : workflow.enabled ? 'enabled' : 'disabled';
     const card = node('article', '', 'item');
@@ -114,7 +119,8 @@ function draw(data) {
     if (workflow.id === 'local_sort') card.append(node('p', 'Công tắc này điều khiển watcher. Lịch định kỳ vẫn có cấu hình riêng.'));
     if (workflow.enabled !== null) {
       const footer = node('div', '', 'item-footer');
-      const available = workflow.id === 'local_sort' || data.configured;
+      const available = workflow.id === 'local_sort'
+        || (workflow.id === 'shopee_reconcile' ? data.configured_thean : data.configured);
       const label = workflow.enabled ? 'Đã bật' : available ? 'Sẵn sàng bật' : 'Cần lưu tài khoản';
       const button = node('button', workflow.enabled ? 'Tắt' : 'Bật', workflow.enabled ? 'secondary' : '');
       button.disabled = !available && !workflow.enabled;
@@ -189,7 +195,9 @@ byId('credential').onsubmit = event => {
   if (pending) return;
   const password = byId('password').value;
   byId('password').value = '';
-  save('/api/workflows/credential', {user:byId('user').value, password}, 'Đã lưu tài khoản. Bạn có thể bật luồng đối soát GHTK.');
+  const site = byId('site').value;
+  save('/api/workflows/credential', {user:byId('user').value, password, site},
+    site === 'theanmarket' ? 'Đã lưu tài khoản Theanmarket. Bạn có thể bật luồng đối soát Shopee.' : 'Đã lưu tài khoản. Bạn có thể bật luồng đối soát GHTK.');
 };
 refresh(true);
 setInterval(refresh, 5000);

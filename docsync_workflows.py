@@ -1,4 +1,4 @@
-"""Machine-local workflow settings and bounded GHTK intake."""
+"""Machine-local workflow settings and bounded report intake (GHTK → EIM, Shopee → Theanmarket)."""
 
 from contextlib import contextmanager
 import fcntl
@@ -18,6 +18,7 @@ from zipfile import BadZipFile, ZipFile
 
 import docsync_intake as intake
 from docsync_carrier import PAYMENT_NAME, validate_payment_statement
+from docsync_shopee import ORDER_NAME, validate_order_export
 from docsync_layout import GHTK_WORKFLOW_FOLDER, REPORT_TARGETS
 
 
@@ -25,12 +26,18 @@ LOCAL = 'local_sort'
 PICKUP = 'ghtk_pickup'
 CARRIER = 'ghtk_carrier'
 DRAFT = 'carrier_draft_batches'
+SHOPEE = 'shopee_reconcile'
 FLOW = 'eim_pickup_cashflow'
 ATTACH_FLOW = 'erp_attach'
 REPORT_TYPES = {PICKUP: 'pickup_cashflow', CARRIER: 'carrier_delivery'}
-DEFAULTS = {LOCAL: True, PICKUP: False, CARRIER: False, DRAFT: False}
+# Every flow the watcher may send automatically. GHTK goes to EIM (IVAR); Shopee goes to Theanmarket.
+AUTO_FLOWS = (PICKUP, CARRIER, SHOPEE)
+DEFAULTS = {LOCAL: True, PICKUP: False, CARRIER: False, DRAFT: False, SHOPEE: False}
 GHTK_FOLDERS = tuple(dict.fromkeys(map(Path, (GHTK_WORKFLOW_FOLDER, REPORT_TARGETS['ghtk_reports']))))
 GHTK_SOURCE = ' / '.join(folder.as_posix() for folder in GHTK_FOLDERS)
+SHOPEE_FOLDERS = (Path(REPORT_TARGETS['shopee_reports']),)
+FLOW_FOLDERS = {PICKUP: GHTK_FOLDERS, CARRIER: GHTK_FOLDERS, SHOPEE: SHOPEE_FOLDERS}
+WATCH_FOLDERS = tuple(dict.fromkeys(GHTK_FOLDERS + SHOPEE_FOLDERS))
 PICKUP_NAME = re.compile(r'GHTK_bao_cao_van_hanh_va_dong_tien_\d{2}_\d{2}_S\d+\.xlsx', re.IGNORECASE | re.ASCII)
 SETTLE_NS = 20_000_000_000
 RETENTION_SECONDS = 60 * 86400
@@ -44,6 +51,8 @@ CATALOG = (
      'Gửi EIM đối soát lấy hàng. Đơn đủ điều kiện có thể được xếp hàng chuyển sang Đang giao.'),
     (CARRIER, 'GHTK · Đối soát thanh toán', f'{GHTK_SOURCE} · biên bản thanh toán GHTK CSV/XLSX',
      'Tự gửi biên bản để đối soát và tùy chọn dựng lô hóa đơn nháp.'),
+    (SHOPEE, 'Shopee · Đối soát bàn giao SPX', f'{SHOPEE_FOLDERS[0].as_posix()} · file xuất đơn Order.all….xlsx/csv',
+     'Gửi Theanmarket đối soát như bấm tay ở tab Đối soát: sửa mã theo file, ghi bàn giao / chờ hoàn, tạo kiện chờ up ảnh, tạo việc hủy/hoàn cho kho.'),
     ('finance', 'Hóa đơn, sao kê và báo cáo Shopee', 'PDF/XML, sao kê và báo cáo sàn',
      'Tiếp tục phân loại trên máy. Duyệt riêng nếu bổ sung luồng nhập hoặc ghi giao dịch.'),
 )
@@ -92,6 +101,10 @@ def set_enabled(root, key, enabled, *, draft_batches=None):
     if (key not in DEFAULTS or key == DRAFT or type(enabled) is not bool
             or (draft_batches is not None and (key != CARRIER or type(draft_batches) is not bool))):
         raise ValueError('Workflow hoặc trạng thái không hợp lệ.')
+    if key == SHOPEE and enabled:
+        if not credential_configured(thean=True):
+            raise ValueError('Lưu tài khoản Theanmarket trước khi bật đối soát Shopee.')
+        intake.shopee_policy(saved_client(thean=True))
     if key in REPORT_TYPES and enabled:
         if not credential_configured():
             raise ValueError('Lưu tài khoản DocSync trước khi bật gửi tự động.')
@@ -112,14 +125,15 @@ def set_enabled(root, key, enabled, *, draft_batches=None):
         )
 
 
-def credential_path(*, for_erp=False):
+def credential_path(*, for_erp=False, thean=False):
     config_root = Path(os.getenv('XDG_CONFIG_HOME') or Path.home() / '.config')
-    return config_root / 'docsync' / ('erp-attachment.json' if for_erp else 'intake.json')
+    name = 'intake-theanmarket.json' if thean else 'erp-attachment.json' if for_erp else 'intake.json'
+    return config_root / 'docsync' / name
 
 
-def load_credential(*, for_erp=False):
+def load_credential(*, for_erp=False, thean=False):
     """Read a private, user-owned credential file without following links."""
-    path = credential_path(for_erp=for_erp)
+    path = credential_path(for_erp=for_erp, thean=thean)
     if for_erp and not path.exists() and not path.is_symlink():
         path = credential_path()
     if path.parent.is_symlink():
@@ -138,41 +152,48 @@ def load_credential(*, for_erp=False):
     return value
 
 
-def credential_configured(*, for_erp=False):
+def credential_configured(*, for_erp=False, thean=False):
     try:
-        load_credential(for_erp=for_erp)
+        load_credential(for_erp=for_erp, thean=thean)
     except (OSError, ValueError):
         return False
     return True
 
 
-def saved_client(*, for_erp=False):
+def saved_client(*, for_erp=False, thean=False):
     try:
-        credential = load_credential(for_erp=for_erp)
+        credential = load_credential(for_erp=for_erp, thean=thean)
     except (OSError, ValueError):
         raise ValueError('Lưu tài khoản DocSync trước khi gửi file.') from None
-    return intake.IntakeClient(intake.DEFAULT_ORIGIN, credential['user'], credential['password'])
+    origin = intake.thean_origin() if thean else intake.DEFAULT_ORIGIN
+    return intake.IntakeClient(origin, credential['user'], credential['password'])
 
 
-def save_credential(root, user, password, *, for_erp=False):
+def save_credential(root, user, password, *, for_erp=False, thean=False):
     """Verify scope using a read-only API call, then store the app password privately."""
     if not isinstance(user, str) or not isinstance(password, str):
         raise ValueError('Nhập username và Application Password.')
     user, password = user.strip(), password.strip()
     if not 0 < len(user) <= 100 or not 0 < len(password) <= 128:
         raise ValueError('Nhập username và Application Password hợp lệ.')
-    client = intake.IntakeClient(intake.DEFAULT_ORIGIN, user, password)
-    allowed, _ = intake.access_policy(client)
-    required = {ATTACH_FLOW} if for_erp else {'eim_' + report_type for report_type in REPORT_TYPES.values()}
-    if not required.intersection(allowed):
-        raise ValueError('Tài khoản cần quyền gắn file ERP trên IVAR.' if for_erp
-                         else 'Tài khoản cần ít nhất một quyền đối soát GHTK trên IVAR.')
-    path = credential_path(for_erp=for_erp)
+    if thean:
+        # Theanmarket has its own App Password and approves the Shopee flow on its own Guard.
+        intake.shopee_policy(intake.IntakeClient(intake.thean_origin(), user, password))
+    else:
+        client = intake.IntakeClient(intake.DEFAULT_ORIGIN, user, password)
+        allowed, _ = intake.access_policy(client)
+        required = {ATTACH_FLOW} if for_erp else {'eim_' + report_type for report_type in REPORT_TYPES.values()}
+        if not required.intersection(allowed):
+            raise ValueError('Tài khoản cần quyền gắn file ERP trên IVAR.' if for_erp
+                             else 'Tài khoản cần ít nhất một quyền đối soát GHTK trên IVAR.')
+    path = credential_path(for_erp=for_erp, thean=thean)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.parent.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
         raise ValueError('Thư mục tài khoản DocSync cần thuộc người dùng hiện tại và có quyền 0700.')
-    if not for_erp:
+    if thean:
+        set_enabled(root, SHOPEE, False)
+    elif not for_erp:
         for key in REPORT_TYPES:
             set_enabled(root, key, False)
     with NamedTemporaryFile(mode='w', dir=path.parent, delete=False, encoding='utf-8') as stream:
@@ -194,6 +215,7 @@ def overview(root):
         ).fetchall()
     return {
         'configured': configured,
+        'configured_thean': credential_configured(thean=True),
         'workflows': [
             {'id': key, 'title': title, 'source': source, 'description': description,
              'enabled': states[key][0] if key in states else None,
@@ -233,6 +255,8 @@ def report_workflow(name):
         return PICKUP
     if PAYMENT_NAME.fullmatch(name):
         return CARRIER
+    if ORDER_NAME.fullmatch(name):
+        return SHOPEE
     return None
 
 
@@ -241,7 +265,7 @@ def matches_report(relative, info, rules, now_ns, *, before_routing=False):
     if not key or not rules[key][0]:
         return None
     _, since_ns = rules[key]
-    expected = relative.parent in GHTK_FOLDERS
+    expected = relative.parent in FLOW_FOLDERS[key]
     if before_routing:
         expected |= relative.parent in (Path('.'), Path('00_INBOX'))
     changed_at = max(info.st_mtime_ns, info.st_ctime_ns)
@@ -252,7 +276,7 @@ def matches_report(relative, info, rules, now_ns, *, before_routing=False):
 
 
 def candidates(root, rules, now_ns):
-    for relative in GHTK_FOLDERS:
+    for relative in WATCH_FOLDERS:
         folder = root / relative
         if folder.is_symlink() or folder.parent.is_symlink() or not folder.is_dir():
             continue
@@ -281,9 +305,9 @@ def record(root, relative, signature, state, tries, outcome, next_at=0):
 
 
 def process_one(root):
-    """Send at most one new GHTK report per watcher pass."""
+    """Send at most one new report per watcher pass."""
     rules = settings(root)
-    if not any(rules[key][0] for key in REPORT_TYPES):
+    if not any(rules[key][0] for key in AUTO_FLOWS):
         return
     with (root / '.docsync' / 'workflows.lock').open('a') as lock:
         try:
@@ -291,7 +315,7 @@ def process_one(root):
         except BlockingIOError:
             return
         rules = settings(root)
-        starts = [rules[key][1] for key in REPORT_TYPES if rules[key][0]]
+        starts = [rules[key][1] for key in AUTO_FLOWS if rules[key][0]]
         if not starts:
             return
         now = time.time_ns()
@@ -330,26 +354,32 @@ class WorkflowPaused(intake.IntakeError):
 
 def submit(root, file, relative, signature, tries, key, since, draft_batches):
     carrier_mode = None
+    target = 'Theanmarket' if key == SHOPEE else 'EIM'
     if key == CARRIER:
         carrier_mode = intake.CARRIER_DRAFT if draft_batches else intake.CARRIER_RECONCILE
 
     def validate(stream):
         rules = settings(root)
         if rules[key] != (True, since) or (key == CARRIER and rules[DRAFT][0] != draft_batches):
-            raise WorkflowPaused('Đã tạm dừng trước khi gửi lên EIM.')
+            raise WorkflowPaused(f'Đã tạm dừng trước khi gửi lên {target}.')
         if file_signature(file.lstat()) != signature:
             raise WorkflowPaused('File vừa thay đổi. Watcher sẽ chờ file ổn định.')
         if key == PICKUP:
             validate_pickup_workbook(stream)
+        elif key == SHOPEE:
+            validate_order_export(stream, file.suffix.lower())
         else:
             validate_payment_statement(stream, file.suffix.lower())
-        record(root, relative, signature, 'running', tries, 'Đang gửi báo cáo lên EIM.')
+        record(root, relative, signature, 'running', tries, f'Đang gửi báo cáo lên {target}.')
 
-    record(root, relative, signature, 'checking', tries, 'Đang kiểm tra file và quyền gửi EIM.')
+    record(root, relative, signature, 'checking', tries, f'Đang kiểm tra file và quyền gửi {target}.')
     try:
-        client = saved_client()
-        args = SimpleNamespace(action='reconcile', type=REPORT_TYPES[key], file=file, send=True, carrier_mode=carrier_mode)
-        result = intake.run(args, client, validate_snapshot=validate)
+        if key == SHOPEE:
+            result = intake.send_shopee(saved_client(thean=True), file, validate_snapshot=validate)
+        else:
+            client = saved_client()
+            args = SimpleNamespace(action='reconcile', type=REPORT_TYPES[key], file=file, send=True, carrier_mode=carrier_mode)
+            result = intake.run(args, client, validate_snapshot=validate)
     except WorkflowPaused as error:
         record(root, relative, signature, 'paused', tries, str(error))
         return
@@ -368,10 +398,13 @@ def submit(root, file, relative, signature, tries, key, since, draft_batches):
         record(root, relative, signature, 'review', tries, 'Kiểm tra quyền đọc file và tài khoản DocSync.')
         return
     except Exception:
-        LOGGER.exception('Lượt xử lý báo cáo GHTK gặp lỗi.')
+        LOGGER.exception('Lượt xử lý báo cáo tự động gặp lỗi.')
         record(root, relative, signature, 'review', tries, 'Lượt xử lý bị lỗi. Xem nhật ký watcher để biết chi tiết.')
         return
     data = result['result']
+    if key == SHOPEE:
+        record(root, relative, signature, 'done', tries, shopee_outcome(result['duplicate'], data))
+        return
     if result['duplicate']:
         message = f'EIM đã có báo cáo #{data["report_id"]}.'
     else:
@@ -379,3 +412,15 @@ def submit(root, file, relative, signature, tries, key, since, draft_batches):
         if data.get('status') == 'building':
             message += ' EIM đã xếp hàng dựng lô hóa đơn nháp.'
     record(root, relative, signature, 'done', tries, message)
+
+
+def shopee_outcome(duplicate, data):
+    """One-line result of a Shopee reconcile for the activity list (counts only, no order data)."""
+    if duplicate:
+        return f'Theanmarket đã đối soát file này ở lượt #{data["run_id"]}.'
+    issues, manual = int(data.get('issues', 0)), int(data.get('manual', 0))
+    message = f'Lượt đối soát #{data["run_id"]} · {int(data.get("doc_count", 0))} đơn trong file'
+    message += f' · {issues} vấn đề cần xử lý' if issues else ' · không có vấn đề'
+    if manual:
+        message += f' · {manual} đơn hủy/hoàn kho cần kiểm'
+    return message + '.'

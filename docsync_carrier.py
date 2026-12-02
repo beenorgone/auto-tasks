@@ -25,11 +25,16 @@ def normalized(value):
     return ' '.join(''.join(c for c in value if not unicodedata.combining(c)).split())
 
 
-def has_payment_header(rows):
+def has_header(rows, columns, first=None):
+    """True when one of the first rows holds every required column (accent/case-insensitive)."""
     for row in islice(rows, MAX_HEADER_ROWS):
-        if row and normalized(row[0]) == 'stt' and PAYMENT_COLUMNS.issubset(map(normalized, row)):
+        if row and (first is None or normalized(row[0]) == first) and columns.issubset(map(normalized, row)):
             return True
     return False
+
+
+def has_payment_header(rows):
+    return has_header(rows, PAYMENT_COLUMNS, 'stt')
 
 
 def read_xml(archive, name, limit):
@@ -42,13 +47,37 @@ def read_xml(archive, name, limit):
     return ElementTree.fromstring(data)
 
 
-def xlsx_has_payment_header(stream):
+def first_sheet(archive):
+    """Path of the workbook's first worksheet. Shopee exports ship only sheet2.xml, so sheet1.xml cannot be assumed."""
+    names = archive.namelist()
+    if 'xl/workbook.xml' in names and 'xl/_rels/workbook.xml.rels' in names:
+        workbook = read_xml(archive, 'xl/workbook.xml', 256 * 1024)
+        rels = read_xml(archive, 'xl/_rels/workbook.xml.rels', 256 * 1024)
+        targets = {rel.get('Id'): rel.get('Target', '') for rel in rels.findall('{*}Relationship')}
+        for sheet in workbook.iter('{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet'):
+            rid = next((value for key, value in sheet.attrib.items() if key.endswith('}id')), '')
+            target = targets.get(rid, '').lstrip('/')
+            path = target if target.startswith('xl/') else 'xl/' + target
+            if target and '..' not in target and path in names:
+                return path
+    sheets = sorted(name for name in names if re.fullmatch(r'xl/worksheets/sheet\d+\.xml', name))
+    if not sheets:
+        raise KeyError('Workbook has no worksheet.')
+    return sheets[0]
+
+
+def xlsx_header_rows(stream, sheet_path=None):
+    """First rows of a worksheet as text (shared + inline strings), for header checks only.
+
+    sheet_path=None keeps the GHTK behaviour (sheet1.xml); pass first_sheet for other exports.
+    """
     with ZipFile(stream) as archive:
         strings = []
         if 'xl/sharedStrings.xml' in archive.namelist():
             shared = read_xml(archive, 'xl/sharedStrings.xml', 12 * 1024 * 1024)
             strings = [''.join(node.text or '' for node in item.findall('.//{*}t')) for item in shared.findall('{*}si')]
-        sheet = read_xml(archive, 'xl/worksheets/sheet1.xml', 16 * 1024 * 1024)
+        name = 'xl/worksheets/sheet1.xml' if sheet_path is None else sheet_path(archive)
+        sheet = read_xml(archive, name, 16 * 1024 * 1024)
         rows = []
         for row in islice(sheet.iterfind('.//{*}row'), MAX_HEADER_ROWS):
             values = []
@@ -60,14 +89,23 @@ def xlsx_has_payment_header(stream):
                     value = ''.join(node.text or '' for node in cell.findall('.//{*}t'))
                 values.append(value)
             rows.append(values)
-        return has_payment_header(rows)
+        return rows
 
 
-def csv_has_payment_header(stream):
+def csv_header_readers(stream):
+    """CSV readers over the first 512 KiB, one per common delimiter."""
     prefix = stream.read(512 * 1024)
     encoding = 'utf-16' if prefix.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
     text = prefix.decode(encoding, errors='replace')
-    return any(has_payment_header(csv.reader(io.StringIO(text), delimiter=delimiter)) for delimiter in (',', ';', '\t'))
+    return [csv.reader(io.StringIO(text), delimiter=delimiter) for delimiter in (',', ';', '\t')]
+
+
+def xlsx_has_payment_header(stream):
+    return has_payment_header(xlsx_header_rows(stream))
+
+
+def csv_has_payment_header(stream):
+    return any(has_payment_header(reader) for reader in csv_header_readers(stream))
 
 
 def validate_payment_statement(stream, suffix):

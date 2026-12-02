@@ -59,7 +59,7 @@ def main():
     uploads = ThreadPoolExecutor(max_workers=1, thread_name_prefix='docsync-intake')
     upload = None
     last_error = None
-    print('DocSync watcher ready: direct intake + purchase dossiers; settle=20s; cooldown=60s', flush=True)
+    print('DocSync watcher ready: direct intake (GHTK, Shopee) + purchase dossiers; settle=20s; cooldown=60s', flush=True)
     while True:
         time.sleep(POLL_SECONDS)
         try:
@@ -79,7 +79,7 @@ def main():
             if upload is not None and upload.done():
                 completed, upload = upload, None
                 completed.result()
-            if upload is None and any(rules[key][0] for key in workflows.REPORT_TYPES):
+            if upload is None and any(rules[key][0] for key in workflows.AUTO_FLOWS):
                 upload = uploads.submit(workflows.process_one, root)
             last_error = None
         except (OSError, sqlite3.Error) as error:

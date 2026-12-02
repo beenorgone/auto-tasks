@@ -24,6 +24,7 @@ from urllib.parse import parse_qs
 from docsync_core import WIP, board, health
 import docsync_file_actions as file_actions
 import docsync_telegram_inbox as telegram_inbox
+import docsync_sources as sources
 from docsync_layout import TOPICS, system_file_routes
 from docsync_paths import save_workspace_paths, settings_payload, state_directory, work_root, workspace_paths
 import docsync_daily as daily
@@ -41,15 +42,17 @@ DEFAULT_PORT = 8787
 MAX_LOG_LINES = 400
 DAY_ACTIONS = {f"/api/day/{action}": action for action in ("credential", "types", "targets", "record", "attach")}
 TABS = (("/", "Tổng quan"), ("/day", "File & lịch sử"),
-        ("/telegram", "Telegram"), ("/workflows", "Workflows"), ("/settings", "Cài đặt"))
+        ("/telegram", "Telegram"), ("/sources", "Nguồn tải"), ("/workflows", "Workflows"), ("/settings", "Cài đặt"))
 APP_ASSETS = {"/assets/telegram.js": ("docsync-telegram-inbox.js", "text/javascript"),
+              "/assets/sources.js": ("docsync-sources.js", "text/javascript"),
+              "/assets/sources.css": ("docsync-sources.css", "text/css"),
               "/assets/telegram.css": ("docsync-telegram-inbox.css", "text/css"),
               "/assets/app.css": ("docsync-app.css", "text/css"),
               "/assets/day.js": ("docsync-day.js", "text/javascript"),
               "/assets/history.js": ("docsync-history.js", "text/javascript"),
               "/assets/settings.js": ("docsync-settings.js", "text/javascript"),
               "/assets/file-actions.js": ("docsync-file-actions.js", "text/javascript")}
-TAB_TEMPLATES = {"/telegram": "docsync-telegram-inbox.html", "/workflows": "docsync-workflows.html", "/day": "docsync-day.html", "/settings": "docsync-settings.html"}
+TAB_TEMPLATES = {"/sources": "docsync-sources.html", "/telegram": "docsync-telegram-inbox.html", "/workflows": "docsync-workflows.html", "/day": "docsync-day.html", "/settings": "docsync-settings.html"}
 HISTORY_COMMANDS = {"xem trước": "preview", "phân loại": "apply",
                     "docsync preview": "preview", "docsync apply": "apply"}
 
@@ -194,7 +197,7 @@ APP_STATE = RunState()
 
 def add_app_tabs(document: bytes, current: str, language: str = "vi") -> bytes:
     links = []
-    english = ("Overview", "Files & history", "Telegram", "Workflows", "Settings")
+    english = ("Overview", "Files & history", "Telegram", "Sources", "Workflows", "Settings")
     for (url, label), translated in zip(TABS, english):
         active = ' aria-current="page"' if url == current else ''
         href = '/?lang=en' if url == '/' and language == 'en' else url
@@ -391,6 +394,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if self.path == "/api/telegram/items":
             self.telegram_reply()
             return
+        if self.path == "/api/sources":
+            self.sources_reply()
+            return
         if self.path == "/api/settings":
             self.settings_reply()
             return
@@ -446,7 +452,7 @@ class AppHandler(BaseHTTPRequestHandler):
         if not self.local_request():
             return
         action = DAY_ACTIONS.get(self.path)
-        if action is None and self.path not in ("/api/telegram/decision", "/api/run", "/api/settings", "/api/settings/rules", "/api/workflows",
+        if action is None and self.path not in ("/api/sources", "/api/telegram/decision", "/api/run", "/api/settings", "/api/settings/rules", "/api/workflows",
                                                "/api/workflows/credential", "/api/history/classify", "/api/files/actions"):
             self.send_json(HTTPStatus.NOT_FOUND, {"message": "Not found."})
             return
@@ -455,7 +461,7 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            limit = {"/api/settings/rules": 262144, "/api/settings": 32768,
+            limit = {"/api/sources": 24576, "/api/settings/rules": 262144, "/api/settings": 32768,
                      "/api/history/classify": 16384, "/api/files/actions": 131072}.get(
                 self.path, 16384 if action else 2048)
             if not 2 <= length <= limit:
@@ -463,6 +469,9 @@ class AppHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError
+            if self.path == "/api/sources":
+                self.sources_reply(payload)
+                return
             if self.path == "/api/telegram/decision":
                 self.telegram_reply(payload)
                 return
@@ -501,6 +510,17 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         started, message = APP_STATE.start(mode, sync_project)
         self.send_json(HTTPStatus.ACCEPTED if started else HTTPStatus.CONFLICT, {"message": message, **APP_STATE.snapshot()})
+
+    def sources_reply(self, payload=None) -> None:
+        try:
+            result = sources.snapshot(APP_STATE.year_root) if payload is None else sources.act(APP_STATE.year_root, payload)
+            self.send_json(HTTPStatus.OK, result)
+        except sources.Conflict as error:
+            self.send_json(HTTPStatus.CONFLICT, {"message": str(error)})
+        except (ValueError, workflows.intake.IntakeError) as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": str(error)})
+        except (OSError, sqlite3.Error):
+            self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"message": "Không đọc/lưu được file hoặc nhật ký nguồn tải trên máy."})
 
     def telegram_reply(self, payload=None) -> None:
         try:
@@ -604,7 +624,8 @@ class AppHandler(BaseHTTPRequestHandler):
     def workflow_reply(self, payload: dict[str, Any] | None = None) -> None:
         try:
             if self.path == "/api/workflows/credential":
-                workflows.save_credential(APP_STATE.year_root, payload.get("user"), payload.get("password"))
+                workflows.save_credential(APP_STATE.year_root, payload.get("user"), payload.get("password"),
+                                          thean=payload.get("site") == "theanmarket")
             elif payload is not None:
                 key = payload.get("id")
                 if not isinstance(key, str):

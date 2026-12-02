@@ -26,6 +26,9 @@ CHUNK_BYTES = 256 * 1024
 DEFAULT_ORIGIN = 'https://ivarvietnam.com'
 CARRIER_RECONCILE = 'reconcile_only'
 CARRIER_DRAFT = 'draft_only'
+# Theanmarket: file xuất đơn Shopee → đối soát bàn giao SPX (theme shopee-export/intake.php). Đổi site bằng DOCSYNC_THEAN_URL.
+THEAN = '/wp-json/thean/v1/intake/shopee-reconcile'
+THEAN_ORIGIN = 'https://theanmarket.com'
 
 
 class IntakeError(ValueError):
@@ -256,6 +259,45 @@ def run(args, client, *, validate_snapshot=None, open_source=None):
         valid = valid and type(result.get('report_id')) is int and result['report_id'] > 0
     if not valid:
         raise IntakeError(f'API trả trạng thái không rõ. Kiểm tra lịch sử với SHA-256 {sha256}.')
+    return {'http_status': status, 'duplicate': status == 200, 'sha256': sha256, 'result': result}
+
+
+def thean_origin():
+    return os.getenv('DOCSYNC_THEAN_URL', THEAN_ORIGIN)
+
+
+def shopee_policy(client):
+    """Return the per-file byte limit when Theanmarket allows this account's Shopee reconcile flow."""
+    try:
+        _, policy = client.request(THEAN)
+    except IntakeError as error:
+        if error.status == 404:
+            raise IntakeError('Theanmarket chưa có API đối soát Shopee.', status=403) from None
+        raise
+    if policy.get('allowed') is not True:
+        raise IntakeError('Tài khoản chưa được duyệt luồng đối soát Shopee tự động trên Theanmarket.', status=403)
+    limit = policy.get('max_file_bytes')
+    if type(limit) is not int or limit <= 0:
+        raise IntakeError('Theanmarket chưa trả về giới hạn dung lượng một file.')
+    return limit
+
+
+def send_shopee(client, file, *, validate_snapshot=None, open_source=None):
+    """Send one Shopee order export; Theanmarket reconciles it exactly like the manual button."""
+    if file.suffix.lower() not in ('.csv', '.xlsx'):
+        raise IntakeError('Đối soát Shopee nhận file CSV hoặc XLSX.')
+    limit = shopee_policy(client)
+    with selected_file(file, limit, True, open_source) as (stream, size, sha256):
+        if validate_snapshot is not None:
+            validate_snapshot(stream)
+            stream.seek(0)
+        try:
+            status, result = client.request(THEAN, upload=(file.name, stream, size, {'sha256': sha256}))
+        except IntakeError as error:
+            raise IntakeError(f'{error} SHA-256: {sha256}', status=error.status) from None
+    valid = (status, result.get('status')) in ((201, 'reconciled'), (200, 'duplicate'))
+    if not valid or type(result.get('run_id')) is not int or result['run_id'] <= 0:
+        raise IntakeError(f'API trả trạng thái không rõ. Kiểm tra lịch sử đối soát với SHA-256 {sha256}.')
     return {'http_status': status, 'duplicate': status == 200, 'sha256': sha256, 'result': result}
 
 

@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "DocSync Sources",
+  "version": "0.1.0",
+  "minimum_chrome_version": "120",
+  "description": "Download GHTK reports and current-month Shopee exports into local DocSync, isolated by Chrome profile.",
+  "permissions": ["storage", "tabs", "scripting", "downloads"],
+  "host_permissions": ["https://khachhang.giaohangtietkiem.vn/*", "https://banhang.shopee.vn/*"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_title": "Open DocSync Sources"},
+  "content_scripts": [{"matches": ["http://127.0.0.1/*", "http://localhost/*"], "js": ["bridge.js"], "run_at": "document_idle"}]
+}

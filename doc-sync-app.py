@@ -98,6 +98,7 @@ class RunState:
                 "logs": list(self.logs),
                 "kanbanAvailable": (root / ".wip" / "dashboard.html").is_file(),
                 "yearRoot": str(root),
+                "instanceId": os.environ.get("DOCSYNC_INSTANCE_ID", ""),
             }
 
     def overview(self) -> dict[str, Any]:
@@ -461,7 +462,7 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            limit = {"/api/sources": 24576, "/api/settings/rules": 262144, "/api/settings": 32768,
+            limit = {"/api/sources": 1048576, "/api/settings/rules": 262144, "/api/settings": 32768,
                      "/api/history/classify": 16384, "/api/files/actions": 131072}.get(
                 self.path, 16384 if action else 2048)
             if not 2 <= length <= limit:

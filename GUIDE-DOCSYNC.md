@@ -7,6 +7,25 @@
 
 # Hướng dẫn DocSync
 
+## Nguồn tải từ Chrome: GHTK và Shopee
+
+Tab **Nguồn tải** tại `http://127.0.0.1:8787/sources` quản lý link, tài khoản/shop,
+Chrome Profile, phạm vi bắt đầu và nhật ký tải. Cài extension trong
+[`chrome-extension/docsync-sources`](chrome-extension/docsync-sources/README.md)
+ở từng Chrome Profile cần dùng. Một tài khoản trên cùng site dùng một profile riêng.
+
+GHTK lấy báo cáo từ chat và từng phiên lịch sử đối soát; chỉ file chưa có trong log
+thành công mới được tải. Shopee xuất lại **Tất cả đơn từ đầu tháng hiện tại đến hôm nay**
+để cập nhật trạng thái. File trùng SHA-256 được ghi log và không giao lại cho workflow.
+Mỗi nguồn chọn rõ đích: workflow DocSync hiện tại hoặc giữ riêng theo nguồn.
+Chỉ chọn workflow hiện tại khi shop này thuộc đúng đích EIM IVAR / Theanmarket đang cấu hình.
+
+Lượt tải dùng phiên Chrome hiện có, dừng khi cần đăng nhập/OTP/CAPTCHA hoặc không kiểm tra
+đủ lịch sử. Không lưu mật khẩu/cookie; không tự chạy lại lượt xuất chưa rõ kết quả.
+Sau khi nhận file, các bước tiếp theo do Workflows hiện tại xử lý.
+Extension cần cài và chạy thử lần đầu trong từng profile; kiểm thử DOM mô phỏng chưa thay
+thế bằng chứng tải thật qua extension.
+
 DocSync nhận diện và sắp xếp tài liệu, hiển thị việc cần làm tiếp theo và theo dõi lịch sử phân loại. Có thể sử dụng bằng terminal hoặc giao diện web cục bộ.
 
 - Thư mục chương trình: `/home/beenorgone/Documents/.auto-tasks`

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="docsync-token" content=__DOCSYNC_TOKEN__><title>Nguồn tải · DocSync</title>
+<link rel="stylesheet" href="/assets/sources.css"></head><body><main>
+<header><div><span class="eyebrow">GHTK / SHOPEE → FILE → DOCSYNC</span><h1>Nguồn tải</h1>
+<p>Mỗi tài khoản một Chrome Profile. Nhật ký riêng theo shop và nguồn; chỉ đánh dấu file đã nhận và kiểm tra thành công.</p></div>
+<button id="add">Thêm nguồn tải</button></header>
+<p id="notice" role="status" aria-live="polite">Đang kiểm tra extension…</p>
+<details><summary>Kết nối Chrome Profile & cách sử dụng</summary>
+<ol><li>Tạo Chrome Profile riêng cho mỗi tài khoản trên cùng site và đăng nhập site trong profile đó.</li>
+<li>Mở <code>chrome://extensions</code>, bật Developer mode → Load unpacked → chọn thư mục <code>chrome-extension/docsync-sources</code> trong bộ mã DocSync. Cài trong từng profile cần dùng.</li>
+<li>Mở lại trang DocSync này trong profile đó. Đặt tên profile dễ nhận biết bên dưới rồi thêm các nguồn tải, nhập mã shop GHTK (S…) hoặc tên tài khoản Shopee đúng như góc trang.</li>
+<li>GHTK lấy hàng: đọc ngày trong nội dung tin báo cáo và chỉ lấy XLSX Vận hành & Dòng tiền. Thanh toán: duyệt lịch sử đối soát và xuất từng phiên. Mỗi đợt tối đa 31 file chưa nhận, từ cũ đến mới.</li>
+<li>Shopee: xuất Tất cả đơn từ đầu tháng hiện tại đến hôm nay, đợi báo cáo mới hoàn tất rồi tải. Xuất lại khi yêu cầu để cập nhật trạng thái; nội dung trùng được ghi log và không giao lại.</li>
+<li>File được giao vào <a href="/day">File & lịch sử</a>; bước xử lý tiếp dùng cấu hình <a href="/workflows">Workflows</a> hiện tại.</li></ol>
+<p>Giữ trang DocSync và cửa sổ chạy mở. CAPTCHA/OTP/hết phiên cần thao tác trong trình duyệt rồi chạy lại. Extension không đọc/lưu cookie hay mật khẩu. Thư mục tải mặc định của Chrome phải trùng Downloads trong Cài đặt DocSync. File tải trung gian nằm trong <code>Downloads/.docsync-browser</code>.</p>
+<label>Tên Chrome Profile hiện tại<input id="profile-label" maxlength="100" placeholder="Ví dụ: Chrome · Shopee The An"></label><button id="save-profile" class="secondary">Lưu tên profile</button>
+</details>
+<section id="board" class="board" aria-label="Các bước nguồn tải"></section>
+<section><h2>Nhật ký lượt tải gần nhất</h2><div id="history" class="history"></div><h2>File đã nhận gần nhất</h2><div id="files" class="history"></div></section>
+<dialog id="editor"><form id="source-form"><h2 id="editor-title">Thêm nguồn tải</h2>
+<input type="hidden" name="id"><label>Loại dữ liệu<select name="kind"><option value="ghtk_pickup">GHTK · Đối soát lấy hàng</option><option value="ghtk_carrier">GHTK · Thanh toán vận chuyển</option><option value="shopee_orders">Shopee · Đơn tháng hiện tại</option></select></label>
+<label>Tên tài khoản để quản lý<input name="account" required maxlength="100" placeholder="Ví dụ: IVAR / The An"></label>
+<label>Mã shop GHTK / tên hiển thị tài khoản Shopee<input name="shop" required maxlength="100" autocomplete="off" placeholder="S12734516 hoặc theanorganics"></label>
+<label>Chrome Profile<select name="browser_id" required></select></label>
+<label>Đích xử lý sau khi tải<select name="handoff" required><option value="">Chọn đích cho tài khoản này…</option><option value="current">Workflow DocSync hiện tại (GHTK → EIM IVAR; Shopee → Theanmarket)</option><option value="hold">Giữ riêng theo nguồn, chưa gửi workflow</option></select></label>
+<p>Chỉ chọn workflow hiện tại khi tài khoản/shop này thuộc đúng nơi nhận trong Workflows. Tài khoản khác có thể giữ riêng để cấu hình đích sau.</p>
+<label>Link trang nguồn<input name="url" type="url" required maxlength="2048"></label>
+<label>Ngày bắt đầu lấy GHTK<input name="first_day" type="date" required></label>
+<p id="source-help">Ngày này là phạm vi bạn yêu cầu. Các file cũ chưa có trong nhật ký mới có thể được tải lại ở lần đầu.</p>
+<label>Hướng dẫn / ghi chú<textarea name="notes" maxlength="4000" rows="3"></textarea></label>
+<p>Loại, tài khoản, shop, profile, link và ngày đầu được cố định sau khi lưu để giữ nhật ký đúng nguồn. Khi đổi tài khoản, tạo nguồn mới.</p>
+<p id="form-error" role="alert"></p><footer><button type="button" id="close" class="secondary">Đóng</button><button type="submit">Lưu nguồn</button></footer>
+</form></dialog><script src="/assets/sources.js"></script></main></body></html>

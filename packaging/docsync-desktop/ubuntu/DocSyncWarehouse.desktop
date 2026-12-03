@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=DocSync Kho
+Comment=Tải báo cáo, phân loại tài liệu và theo dõi đối soát
+Exec=docsync-warehouse
+Icon=folder-documents
+Terminal=false
+Categories=Office;
+Actions=ConnectBrowser;
+
+[Desktop Action ConnectBrowser]
+Name=Kết nối Chrome Profile
+Exec=docsync-warehouse --connect-browser

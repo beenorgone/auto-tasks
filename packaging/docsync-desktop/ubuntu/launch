@@ -1,0 +1,32 @@
+#!/bin/sh
+# Desktop entry point: install per-user runtime once, then open the local app.
+set -eu
+bundle=/usr/lib/docsync-warehouse/bundle
+app="$HOME/.local/share/docsync/app"
+fail() {
+    if command -v zenity >/dev/null 2>&1; then zenity --error --title='DocSync Kho' --text="$1"; else printf '%s\n' "$1" >&2; fi
+    exit 1
+}
+if [ ! -f "$app/.warehouse-install" ]; then
+    if [ -e "$app" ]; then fail 'Máy này đã có DocSync. Giữ nguyên dữ liệu; cần kiểm tra bản đang dùng trước khi cài bản kho.'; fi
+    if ! "$bundle/install.sh" --no-start; then fail 'Chưa cài được DocSync cho tài khoản này. Xem hướng dẫn tại /usr/share/doc/docsync-warehouse/README.md'; fi
+    downloads=$(xdg-user-dir DOWNLOAD 2>/dev/null || printf '%s/Downloads' "$HOME")
+    [ "$downloads" != "$HOME" ] || downloads="$HOME/Downloads"
+    mkdir -p "$downloads"
+    if ! PYTHONPATH="$app" /usr/bin/python3 "$app/warehouse_setup.py" --downloads "$downloads"; then fail 'Chưa cấu hình được thư mục tải. Mở Cài đặt DocSync để kiểm tra.'; fi
+    printf '%s\n' warehouse-v0.2 > "$app/.warehouse-install"
+    install -m 644 /usr/share/applications/DocSync.desktop "$HOME/.local/share/applications/DocSync.desktop"
+fi
+case "${1-}" in
+    --connect-browser)
+        xdg-open "$app/chrome-extension/docsync-sources" >/dev/null 2>&1 &
+        if command -v google-chrome >/dev/null 2>&1; then exec google-chrome chrome://extensions; fi
+        fail 'Cài Google Chrome rồi mở chrome://extensions, chọn Load unpacked và thư mục extension vừa mở.'
+        ;;
+    '') ;;
+    *) fail 'Tham số mở ứng dụng không hợp lệ.' ;;
+esac
+systemctl --user daemon-reload
+systemctl --user enable --now ivar-document-sync-app.service ivar-watcher.service || fail 'Không khởi động được dịch vụ DocSync.'
+if command -v google-chrome >/dev/null 2>&1; then exec google-chrome --app=http://127.0.0.1:8787/sources; fi
+exec xdg-open http://127.0.0.1:8787/sources

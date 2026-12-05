@@ -1,0 +1,22 @@
+{
+  "version": "0.2.0",
+  "targets": [
+    "Ubuntu 22.04+ desktop",
+    "Windows 10/11 x64 with WSL 2"
+  ],
+  "validation": {
+    "windows_runtime": "Requires first installation test on actual Windows/WSL; not validated on the Linux build host."
+  },
+  "artifacts": [
+    {
+      "name": "DocSync-Kho-0.2.0-Ubuntu.deb",
+      "bytes": 213974,
+      "sha256": "82aba66ce1f2ea52af666f283d7fdb29ca6d53cb27fe19290c3a80470ad14dbc"
+    },
+    {
+      "name": "DocSync-Kho-0.2.0-Windows-x64-Setup.exe",
+      "bytes": 405441,
+      "sha256": "248b059b0cc9c02062556654bb57d1df595771683a87aed9b63afeec3ab74c03"
+    }
+  ]
+}

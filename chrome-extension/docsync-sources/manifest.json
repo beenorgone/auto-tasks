@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DocSync Sources",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minimum_chrome_version": "120",
   "description": "Download GHTK reports and current-month Shopee exports into local DocSync, isolated by Chrome profile.",
   "permissions": ["storage", "tabs", "scripting", "downloads"],

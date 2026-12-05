@@ -10,7 +10,10 @@ async function sourcePage(command,args){
  const account=()=>{const list=[...new Set(all('.subaccount-info .subaccount-name').map(n=>n.textContent.trim()))];if(list.length!==1)throw new Error('login');if(list[0]!==args.shop)throw new Error('account');};
  const pickup=()=>all('.messageList [id^="content__"]').flatMap(n=>{const a=all('a[href]',n).filter(a=>/GHTK_bao_cao_van_hanh_va_dong_tien_/.test(a.textContent));return a.map(a=>{const name=a.textContent.match(/GHTK_bao_cao_van_hanh_va_dong_tien_\d{2}_\d{2}_S\d+\.xlsx/)?.[0];const stamp=n.textContent.match(/Báo cáo vận hành và dòng tiền ngày\s+(\d{2})\/(\d{2})\/(\d{4})/);if(!name||!stamp)throw new Error('coverage');const shop=name.match(/_(S\d+)\.xlsx$/)[1];if(shop!==args.shop)throw new Error('account');const url=new URL(a.href);if(url.protocol!=='https:'||url.hostname!=='cache.giaohangtietkiem.vn'||!/^\/d\/[a-f\d]+\.xlsx$/.test(url.pathname))throw new Error('coverage');return {key:'P:'+n.id.replace('content__',''),name,day:iso(stamp[1],stamp[2],stamp[3]),url:a.href};});});
  const payment=()=>all('tbody tr').flatMap(n=>{const key=n.textContent.match(/BC\d+\.S\d+\.\d{6}/)?.[0];if(!key)return [];const [ref,shop,stamp]=key.split('.');if(shop!==args.shop)throw new Error('account');if(all('button',n).filter(b=>b.textContent.trim()==='Xuất excel').length!==1)throw new Error('coverage');return [{key,day:iso(stamp.slice(0,2),stamp.slice(2,4),'20'+stamp.slice(4)),name:''}];});
- if(location.hostname==='banhang.shopee.vn')account();
+ if(location.hostname==='banhang.shopee.vn'){
+  await wait(()=>all('.subaccount-info .subaccount-name').some(n=>n.textContent.trim()));
+  account();
+ }
  else if(location.hostname!=='khachhang.giaohangtietkiem.vn'||location.pathname!==new URL(args.url).pathname)throw new Error('login');
  if(command==='pickupScan'){
   await wait(()=>document.querySelector('.messageList [id^="content__"]'));
@@ -54,8 +57,8 @@ async function sourcePage(command,args){
  if(command==='shopeeExport'){
   await wait(()=>document.querySelector('button.export-with-modal'));
   click(one('button.export-with-modal'));
-  const modal=await wait(()=>all('.eds-modal').find(n=>visible(n)&&n.textContent.includes('Xuất Tất cả Đơn hàng')));
-  click(one('.eds-date-picker__input',modal));
+  const modal=await wait(()=>all('.eds-modal__content').find(n=>visible(n)&&n.textContent.includes('Xuất Tất cả Đơn hàng')));
+  click(one('.eds-date-picker__input .eds-selector__inner',modal));
   const [year,month,day]=args.today.split('-');
   const current=()=>all('.eds-date-picker-panel__date').filter(n=>visible(n)&&all('.eds-picker-header__label',n).some(x=>x.textContent.trim()==='Tháng '+Number(month))&&all('.eds-picker-header__label',n).some(x=>x.textContent.trim()===year));
   await wait(()=>current().length===1);

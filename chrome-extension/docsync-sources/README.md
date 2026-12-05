@@ -26,7 +26,7 @@ Source identity (kind, login label, shop, profile, URL, initial date, destinatio
 
 ## File, ledger and failure boundaries
 
-Chrome staging files are in `<Downloads>/.docsync-browser/<run-id>/` and remain available for inspection. Receipt acceptance requires a finished safe download, exact staging-directory boundary, regular non-symlink file, expected shop/filename, size at most 32 MiB, stable complete bytes and existing report-header validation. A verified snapshot is atomically published to existing intake or the source holding folder.
+Chrome staging files are in `<Downloads or DocSync root>/DocSync-Staging/<run-id>/` and remain available for inspection. Receipt acceptance requires a finished safe download, exact staging-directory boundary, regular non-symlink file, expected shop/filename, size at most 32 MiB, stable complete bytes and existing report-header validation. A verified snapshot is atomically published to existing intake or the source holding folder.
 
 The SQLite ledger is `<DOCSYNC_ROOT>/.docsync/sources.sqlite3` (0600). It records profile/source identity, run states and file dates, remote keys, names, byte counts and hashes. No passwords, cookies, raw page content, download URLs or raw browser errors are stored. UI history is bounded to 60 runs and 60 files; historical receipts remain for deduplication. Cancel preserves completed receipts; a vanished runner becomes interrupted after 15 minutes without heartbeat. There is no automatic retry of an uncertain export.
 
@@ -34,7 +34,7 @@ Mutations keep DocSync's loopback Host/Origin/CSRF checks. The extension bridge 
 
 CAPTCHA/OTP/login and site UI changes require user action. Ambiguous downloads and report-generation timeouts stop the run. Payment/Shopee click downloads require the exact controlled-page referrer; sites omitting that signal fail closed. The extension does not configure downstream credentials/site mappings or confirm payments.
 
-Recognizable export downloads whose source/referrer cannot be attributed during an active export are kept in `Downloads/.docsync-browser/unmatched/<run-id>/`. They are not allowed to fall into loose Downloads and accidentally trigger an existing workflow. Avoid simultaneous manual report downloads during an automated run. Chrome download completion/filename handling follows the [official downloads API](https://developer.chrome.com/docs/extensions/reference/api/downloads).
+Recognizable export downloads whose source/referrer cannot be attributed during an active export are kept in `DocSync-Staging/unmatched/<run-id>/`. They are not allowed to fall into loose Downloads and accidentally trigger an existing workflow. Avoid simultaneous manual report downloads during an automated run. Chrome download completion/filename handling follows the [official downloads API](https://developer.chrome.com/docs/extensions/reference/api/downloads).
 
 ## Validation
 

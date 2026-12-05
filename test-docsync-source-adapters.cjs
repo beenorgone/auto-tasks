@@ -21,7 +21,7 @@ test('Shopee refuses a different logged-in account before any action',async()=>{
  await assert.rejects(()=>w.sourcePage('shopeeExport',{...args,shop:'theanorganics'}),/account/);w.close();
 });
 test('Shopee verifies current-month range before requesting export',async()=>{
- const w=page(`<div class="subaccount-info"><span class="subaccount-name">theanorganics</span></div><button class="export-with-modal">Xuất</button><div class="eds-modal">Xuất Tất cả Đơn hàng<div class="eds-date-picker__input">2026/11/03 – 2026/12/03</div><button id="export">Xuất</button></div><div class="eds-date-picker-panel__date"><span class="eds-picker-header__label">Tháng 12</span><span class="eds-picker-header__label">2026</span><span class="eds-date-table__cell-inner normal" id="first">1</span><span class="eds-date-table__cell-inner normal" id="last">3</span></div>`,'https://banhang.shopee.vn/portal/sale/order');
+ const w=page(`<div class="subaccount-info"><span class="subaccount-name">theanorganics</span></div><button class="export-with-modal">Xuất</button><div class="eds-modal__content">Xuất Tất cả Đơn hàng<div class="eds-date-picker__input"><span class="eds-selector__inner">2026/11/03 – 2026/12/03</span></div><button id="export">Xuất</button></div><div class="eds-date-picker-panel__date"><span class="eds-picker-header__label">Tháng 12</span><span class="eds-picker-header__label">2026</span><span class="eds-date-table__cell-inner normal" id="first">1</span><span class="eds-date-table__cell-inner normal" id="last">3</span></div>`,'https://banhang.shopee.vn/portal/sale/order');
  let clicked=0;w.document.querySelector('#export').onclick=()=>clicked++;
  w.document.querySelector('#last').onclick=()=>w.document.querySelector('.eds-date-picker__input').textContent='2026/12/01 – 2026/12/03';
  await w.sourcePage('shopeeExport',{...args,shop:'theanorganics'});assert.equal(clicked,1);w.close();
@@ -43,9 +43,25 @@ test('download attribution quarantines unknown exports instead of leaking them t
  vm.runInContext(`pendingDownload={started:0,referrer:${JSON.stringify(source)},pattern:/^bien_ban_doi_soat_S12734516_TA_1793555058_897\\.xlsx$/,id:null};`,context);
  const received=[];context.suggest=value=>received.push(value);context.item={id:9,startTime:new Date().toISOString(),filename:'bien_ban_doi_soat_S12734516_TA_1793555058_897.xlsx',referrer:'https://other.example/'};
  vm.runInContext('determineFilename(item,suggest)',context);
- assert.match(received[0].filename,/\.docsync-browser\/unmatched\//);
+ assert.match(received[0].filename,/DocSync-Staging\/unmatched\//);
  assert.equal(vm.runInContext('pendingDownload.id',context),null);
- context.item.referrer=source;vm.runInContext('pendingDownload.unexpected=false;determineFilename(item,suggest)',context);
+ context.item.referrer=new URL(source).origin+'/';vm.runInContext('pendingDownload.unexpected=false;determineFilename(item,suggest)',context);
  assert.equal(vm.runInContext('pendingDownload.id',context),9);
- assert.match(received[1].filename,/\.docsync-browser\/a{32}\//);
+ assert.match(received[1].filename,/DocSync-Staging\/a{32}\//);
+});
+
+test('pickup suggests the run folder only for its own scheduled attachment',()=>{
+ const vm=require('node:vm');
+ const code=fs.readFileSync('chrome-extension/docsync-sources/runner.js','utf8').split('(async()=>{')[0];
+ const context=vm.createContext({document:{querySelector:()=>({})},location:{hash:'#run'},
+  chrome:{runtime:{id:'docsync'},downloads:{onDeterminingFilename:{addListener(){}}}}});
+ vm.runInContext(code,context);
+ const filename='DocSync-Staging/run/report.xlsx',url='https://cache.giaohangtietkiem.vn/d/abc.xlsx';
+ Object.assign(context,{filename,url});
+ vm.runInContext('pendingDownload={started:0,attachmentUrl:url,filename}',context);
+ for(const [owner,attachment,expected] of [['docsync',url,filename],['other',url,undefined],['docsync',url+'2',undefined]]){
+  context.item={startTime:new Date().toISOString(),url:attachment,byExtensionId:owner,filename:'report.xlsx'};
+  context.suggest=result=>assert.equal(result?.filename,expected);
+  vm.runInContext('determineFilename(item,suggest)',context);
+ }
 });

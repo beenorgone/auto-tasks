@@ -202,7 +202,7 @@ def item(value, source):
     return {'key': key, 'day': stamp.isoformat(), 'name': name}
 
 
-def read_export(path, run, record, downloads):
+def read_export(path, run, record, downloads, root=None):
     raw_path = text(path, 4096, True)
     # Windows Chrome reports a native path; the WSL backend sees the same file under /mnt/<drive>.
     windows = PureWindowsPath(raw_path)
@@ -210,8 +210,9 @@ def read_export(path, run, record, downloads):
         path = Path('/mnt') / windows.drive[0].lower() / Path(*windows.parts[1:])
     else:
         path = Path(raw_path)
-    stage = Path(downloads) / '.docsync-browser' / run['id']
-    if not path.is_absolute() or path.parent != stage or path.resolve().parent != stage.absolute():
+    stages = {Path(base) / folder / run['id'] for base in (downloads, root) if base
+              for folder in ('DocSync-Staging', '.docsync-browser')}
+    if not path.is_absolute() or path.parent not in stages or path.resolve().parent != path.parent:
         raise ValueError('File phải nằm trong thư mục tải riêng của lượt chạy.')
     pattern = {'ghtk_pickup': PICKUP_NAME, 'ghtk_carrier': PAYMENT_NAME, 'shopee_orders': ORDER_NAME}[run['kind']]
     if not pattern.fullmatch(path.name) or (record['name'] and path.name != record['name']):
@@ -285,6 +286,9 @@ def run_action(root, p):
                         'coverage': 'Chưa đọc đủ lịch sử trong phạm vi. Chưa đánh dấu những file chưa tải.',
                         'download': 'Tải/kiểm tra file chưa hoàn tất. Xem cửa sổ chạy và Chrome Downloads.',
                         'cancel': 'Đã dừng. File đã nhận được giữ lại; lượt sau tiếp tục phần còn thiếu.'}
+            detail = p.get('detail')
+            if code == 'download' and isinstance(detail, str) and detail not in ('download', ''):
+                messages['download'] += ' ' + ' '.join(detail.split())[:220]
             state = 'cancelled' if action == 'cancel' else 'failed'
             db.execute('UPDATE source_runs SET state=?,message=?,updated=? WHERE id=?',
                        (state, messages.get(code, messages['download']), time.time(), rid))
@@ -315,7 +319,7 @@ def run_action(root, p):
             existing = db.execute('SELECT * FROM source_files WHERE source_id=? AND remote_key=?', (run['source_id'], receipt_key)).fetchone()
             if existing and existing['run_id'] == rid:
                 return {'state': 'saved', 'name': existing['name']}
-            name, data, digest = read_export(p.get('path'), run, record, workspace_paths()['DOCSYNC_DOWNLOADS_SCAN'])
+            name, data, digest = read_export(p.get('path'), run, record, workspace_paths()['DOCSYNC_DOWNLOADS_SCAN'], root)
             duplicate = db.execute('SELECT 1 FROM source_files WHERE source_id=? AND sha256=?', (run['source_id'], digest)).fetchone() is not None
             if not duplicate:
                 target_root = Path(root)

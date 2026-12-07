@@ -70,12 +70,24 @@ async function sourcePage(command,args){
   const buttons=all('button',modal).filter(n=>visible(n)&&n.textContent.trim()==='Xuất');if(buttons.length!==1)throw new Error('coverage');click(buttons[0]);return true;
  }
  if(command==='shopeeDownload'){
+  // Reload completion does not imply that Shopee's asynchronous report table is ready.
+  await wait(()=>document.querySelector('.eds-table'));
   const rows=reports();const candidates=rows.map((r,i)=>({...r,index:i})).filter(r=>r.name===args.name&&r.shop===args.shop&&!args.baseline.some(b=>b.stamp===r.stamp&&b.name===r.name&&b.shop===r.shop));
-  if(candidates.length!==1)return false;
-  // Shopee renders operation cells in a separate fixed-right body; pair by the verified row index.
-  const tables=all('.eds-table__body').filter(t=>all('tbody tr',t).some(r=>all('button',r).some(b=>b.textContent.trim()==='Tải về')));
-  if(tables.length!==1)throw new Error('coverage');const row=all('tbody tr',tables[0])[candidates[0].index];
-  const buttons=all('button',row).filter(b=>b.textContent.trim()==='Tải về'&&visible(b)&&!b.disabled);if(buttons.length!==1)return false;click(buttons[0]);return true;
+  if(!candidates.length)return false;
+  if(candidates.length!==1)throw new Error('coverage:shopee-report-ambiguous');
+  // Check the selected row in each body. Other rows may already have download buttons
+  // while this report is still generating. Fixed columns can duplicate main-body controls.
+  const buttons=all('.eds-table__body').flatMap(table=>{
+   const tableRows=all('tbody tr',table);
+   if(tableRows.length!==rows.length)return [];
+   return all('button',tableRows[candidates[0].index]).filter(b=>b.textContent.trim()==='Tải về'&&visible(b)&&!b.disabled&&b.getAttribute('aria-disabled')!=='true');
+  });
+  if(!buttons.length)return false;
+  if(buttons.length===1){click(buttons[0]);return true;}
+  // Prefer Shopee's dedicated fixed-right operation column, only if unambiguous.
+  const fixed=buttons.filter(b=>b.closest('.eds-table__fixed-right'));
+  if(fixed.length!==1)throw new Error('coverage:shopee-download-ambiguous');
+  click(fixed[0]);return true;
  }
  throw new Error('coverage');
 }

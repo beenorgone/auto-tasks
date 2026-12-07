@@ -108,7 +108,7 @@ async function shopee(){
   if(job.kind==='ghtk_pickup')await pickup();else if(job.kind==='ghtk_carrier')await payments();else await shopee();
   await api({action:'done'});say(job.handoff==='current'?'Hoàn tất. Xem File & lịch sử và Workflows trong DocSync.':'Hoàn tất. File đang giữ riêng theo nguồn; chưa gửi workflow.');
  }catch(e){
-  const reason=['login','account','coverage','cancel'].includes(e.message)?e.message:'download';
+  const reason=e.message.startsWith('coverage:')?'coverage':['login','account','coverage','cancel'].includes(e.message)?e.message:'download';
   say(({login:'Cần đăng nhập/OTP/CAPTCHA trên site, rồi chạy lại từ DocSync.',account:'Sai tài khoản/shop. Mở đúng Chrome Profile.',coverage:'Chưa kiểm tra đủ lịch sử hoặc giao diện đã thay đổi. Không bỏ qua file chưa tải.',cancel:'Đã dừng. Các file đã nhận được giữ trong log.'})[reason]||'Lượt tải chưa hoàn tất. Kiểm tra Chrome Downloads và nhật ký DocSync.');
   if(!['login','account','coverage','cancel'].includes(e.message))say(e.message);
   if(context&&job){try{const r=await chrome.tabs.sendMessage(context.owner,{channel:'docsync-source-api',run_id:rid,payload:{action:reason==='cancel'?'cancel':'failed',reason,detail:e.message,browser_id:job.browser_id}});if(r?.error)say(r.error);}catch{say('Không kết nối được DocSync. Lượt chạy sẽ hiện Gián đoạn sau 15 phút.');}}

@@ -28,7 +28,7 @@ test('Shopee verifies current-month range before requesting export',async()=>{
 });
 test('Shopee downloads only a newly created matching report, not an older same-name report',async()=>{
  const name='Order.all.20261201_20261203.xlsx', stamp='2026-12-03 12:00:00';
- const w=page(`<div class="subaccount-info"><span class="subaccount-name">theanorganics</span></div><div class="eds-table__main-body"><table class="eds-table__body"><tbody><tr><td>tất cả</td><td>${stamp}</td><td>theanorganics</td><td>${name}</td></tr></tbody></table></div><table class="eds-table__body"><tbody><tr><td><button id="download">Tải về</button></td></tr></tbody></table>`,'https://banhang.shopee.vn/portal/settings/shop/reports/order');
+ const w=page(`<div class="subaccount-info"><span class="subaccount-name">theanorganics</span></div><div class="eds-table eds-table__main-body"><table class="eds-table__body"><tbody><tr><td>tất cả</td><td>${stamp}</td><td>theanorganics</td><td>${name}</td></tr></tbody></table></div><table class="eds-table__body"><tbody><tr><td><button id="download">Tải về</button></td></tr></tbody></table>`,'https://banhang.shopee.vn/portal/settings/shop/reports/order');
  let clicked=0;w.document.querySelector('#download').onclick=()=>clicked++;
  const p={...args,shop:'theanorganics',name,baseline:[{stamp,shop:'theanorganics',name}]};assert.equal(await w.sourcePage('shopeeDownload',p),false);assert.equal(clicked,0);
  assert.equal(await w.sourcePage('shopeeDownload',{...p,baseline:[]}),true);assert.equal(clicked,1);w.close();
@@ -64,4 +64,26 @@ test('pickup suggests the run folder only for its own scheduled attachment',()=>
   context.suggest=result=>assert.equal(result?.filename,expected);
   vm.runInContext('determineFilename(item,suggest)',context);
  }
+});
+
+function shopeeReportPage(mainButtons,fixedButtons){
+ const name='Order.all.20261201_20261207.xlsx';
+ const w=page(`<div class="subaccount-info"><span class="subaccount-name">theanorganics</span></div><div class="eds-table"><div class="eds-table__main-body"><table class="eds-table__body"><tbody><tr><td>all</td><td>new</td><td>theanorganics</td><td>${name}</td><td>${mainButtons[0]}</td></tr><tr><td>all</td><td>old</td><td>theanorganics</td><td>older.xlsx</td><td>${mainButtons[1]}</td></tr></tbody></table></div><div class="eds-table__fixed-right"><table class="eds-table__body"><tbody><tr><td>${fixedButtons[0]}</td></tr><tr><td>${fixedButtons[1]}</td></tr></tbody></table></div></div>`,'https://banhang.shopee.vn/portal/settings/shop/reports/order');
+ return {w,p:{...args,shop:'theanorganics',name,baseline:[]}};
+}
+test('Shopee waits while the matching report is generating despite older downloadable rows',async()=>{
+ const {w,p}=shopeeReportPage(['Đang xử lý','<button>Tải về</button>'],['Đang xử lý','<button>Tải về</button>']);
+ let clicked=0;w.document.querySelectorAll('button').forEach(b=>b.onclick=()=>clicked++);
+ assert.equal(await w.sourcePage('shopeeDownload',p),false);assert.equal(clicked,0);w.close();
+});
+test('Shopee selects the matching fixed-right control when main-body buttons are duplicated',async()=>{
+ const {w,p}=shopeeReportPage(['<button>Tải về</button>','<button>Tải về</button>'],['<button id="target">Tải về</button>','<button>Tải về</button>']);
+ const clicked=[];w.document.querySelectorAll('button').forEach(b=>b.onclick=()=>clicked.push(b.id));
+ assert.equal(await w.sourcePage('shopeeDownload',p),true);assert.deepEqual(clicked,['target']);w.close();
+});
+test('Shopee waits for a disabled report download and refuses ambiguous operation controls',async()=>{
+ const {w,p}=shopeeReportPage(['',''],['<button disabled>Tải về</button>','<button>Tải về</button>']);
+ assert.equal(await w.sourcePage('shopeeDownload',p),false);
+ const cell=w.document.querySelector('.eds-table__fixed-right td');cell.innerHTML='<button>Tải về</button><button>Tải về</button>';
+ await assert.rejects(()=>w.sourcePage('shopeeDownload',p),/coverage:shopee-download-ambiguous/);w.close();
 });

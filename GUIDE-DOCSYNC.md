@@ -516,3 +516,22 @@ phần fragment của link, không đưa ảnh lên host công khai. Bài học 
 chia thành nhiều link. Nếu đọc ảnh lỗi, gửi lại `/ds MÃ wq` để thử cùng ảnh;
 ảnh đã thay nội dung cần một đề xuất mới. WordQuest vẫn giữ quyền riêng tư cũ,
 tiến độ và giỏ đã lưu nằm trên trình duyệt đang sử dụng.
+
+## Vùng ERP ghi trên Drive · Drive là bản chính
+
+ERP (Storage Link) chép file PO/NCC thẳng lên Drive vào các thư mục gốc nhóm PO, liệt kê ở
+`erp-drive-zones.txt`. Ở những vùng này bước rclone của timer 6 giờ **không đẩy từ máy lên** nữa mà
+**kéo từ Drive về** (`rclone sync Drive → máy`). Các vùng khác của gDriveProjects vẫn đẩy lên như cũ.
+
+- Xếp, đổi tên, xoá file trong vùng này: làm **trên Drive** (web). Lần kéo sau máy theo Drive. ERP vẫn nhận ra file đã
+  chuyển chỗ trên Drive.
+- Sửa trên máy trong vùng này sẽ bị lần kéo sau thay bằng bản Drive. Bản trên máy bị thay hoặc xoá được cất ở
+  `~/.local/share/docsync/erp-pull-backup/<thời điểm>/`, không mất. Mỗi vùng mỗi lần xoá quá 200 file thì rclone dừng
+  và log ghi `ERP Drive zone pull failed`.
+- Google Docs/Sheets gốc trên Drive không kéo về (mở trên web).
+- Thêm vùng: thêm dòng vào `erp-drive-zones.txt`, rồi chạy `python3 docsync_erp_zones.py migrate` (xem trước) và
+  `… migrate --apply`. Vùng chưa migrate vẫn đẩy lên như cũ, log ghi cảnh báo.
+- `migrate --apply` cho từng vùng: đẩy file chỉ có trên máy lên Drive; chuyển các bản trùng cũ trên Drive (file đã dời
+  chỗ trên máy nhưng bản cũ còn nằm trên Drive) vào `_DocSync backup/erp-zones-<thời điểm>/` trên Drive; file chỉ có
+  trên Drive sẽ về máy ở lần kéo đầu. Có file cùng tên khác nội dung thì dừng vùng đó để xử lý tay.
+- Đánh dấu vùng đã chuyển: `ivar-documents-organizer/erp-zones-migrated.json`.

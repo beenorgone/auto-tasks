@@ -1,0 +1,14 @@
+# Vùng ERP ghi: Drive là bản chính, máy chỉ kéo về (rclone sync Drive → máy).
+# Mỗi dòng một thư mục, tính từ gốc gDriveProjects (cũng là gốc remote beenorgone-gDrive:).
+# Chép theo bảng "nhóm PO → thư mục gốc" trong ERP (⚙️ Kho lưu trữ); thêm nhóm mới ở ERP thì thêm dòng ở đây.
+# Sửa file này xong chạy lại: python3 docsync_erp_zones.py migrate  (xem trước), rồi thêm --apply.
+Working/Projects/IVAR/Sourcing - Nhap hang/Sources
+Working/Projects/IVAR/Manufacturing - San xuat/Nha may/May moc/NCC
+Working/Projects/IVAR/Manufacturing - San xuat/In an/Agencies
+Working/Projects/IVAR/Manufacturing - San xuat/Thiet ke SP/Agency
+Working/Projects/IVAR/Marketing-Sales-CS/Agencies
+Working/Projects/IVAR/QC - Quan ly chat luong/Service Orders
+Working/Projects/IVAR/OPS - Van hanh/Service Orders
+Working/Projects/IVAR/Manufacturing - San xuat/Nha may/Xay dung
+Working/Projects/IVAR/Manufacturing - San xuat/Nha may/Bao hiem
+Working/Projects/IVAR/Manufacturing - San xuat/Nha may/Chung nhan

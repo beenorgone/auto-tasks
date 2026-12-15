@@ -2778,24 +2778,78 @@ rescan_unc_dir() {
   trap - EXIT INT TERM
 }
 
+ERP_PULL_BACKUP="${ERP_PULL_BACKUP:-${XDG_DATA_HOME:-${HOME_DIR}/.local/share}/docsync/erp-pull-backup}"
+
+# Prints migrated ERP Drive zones (Drive is master, machine mirrors) one per line.
+# Returns 1 when the zones file is invalid: the caller must then skip the project sync,
+# because pushing a zone that ERP writes would create duplicates on Drive.
+erp_zones() {
+  erp_status=0
+  python3 "${SCRIPT_DIR}/docsync_erp_zones.py" zones || erp_status=$?
+  case "$erp_status" in
+    0) return 0 ;;
+    3) warn "Some ERP Drive zones are not migrated yet; they are still pushed. Run: python3 ${SCRIPT_DIR}/docsync_erp_zones.py migrate"
+       return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+run_erp_pull() {
+  zones_file=$1
+  stamp=$(date '+%Y%m%d-%H%M%S')
+  while IFS= read -r zone; do
+    [ -n "$zone" ] || continue
+    if (
+      cd "$HOME_DIR" &&
+      rclone sync "beenorgone-gDrive:${zone}" "Documents/Drives/gDriveProjects/${zone}" \
+        --drive-skip-gdocs \
+        --skip-links \
+        --backup-dir "${ERP_PULL_BACKUP}/${stamp}/${zone}" \
+        --max-delete 200 \
+        --log-level ERROR
+    ); then
+      info "Pulled ERP Drive zone: ${zone}"
+    else
+      warn "ERP Drive zone pull failed: ${zone}"
+    fi
+  done <"$zones_file"
+}
+
 run_rup_prj() {
   if [ "$NO_SYNC" -eq 1 ]; then
     info "Skipping rclone project sync because --no-sync was provided."
     return 0
   fi
 
+  erp_zone_list=$(mktemp)
+  erp_filter=$(mktemp)
+  if ! erp_zones >"$erp_zone_list"; then
+    warn "erp-drive-zones.txt is invalid; skipping rclone project sync."
+    rm -f "$erp_zone_list" "$erp_filter"
+    return 0
+  fi
+  while IFS= read -r zone; do
+    [ -z "$zone" ] || printf -- '- /%s/**\n' "$zone"
+  done <"$erp_zone_list" >"$erp_filter"
+
   if [ "$DRY_RUN" -eq 1 ]; then
-    info "DRY-RUN (cd ${HOME_DIR} && rclone copy Documents/Drives/gDriveProjects/ beenorgone-gDrive: --drive-import-formats xlsx,docx,pptx,odt,ods,odp --drive-skip-gdocs --drive-auth-owner-only=true --filter-from=.rclone-filters-gprj --skip-links --stats=30s --stats-one-line --log-level ERROR)"
+    info "DRY-RUN (cd ${HOME_DIR} && rclone copy Documents/Drives/gDriveProjects/ beenorgone-gDrive: --drive-import-formats xlsx,docx,pptx,odt,ods,odp --drive-skip-gdocs --drive-auth-owner-only=true --filter-from=.rclone-filters-gprj --filter-from=<ERP zones> --skip-links --stats=30s --stats-one-line --log-level ERROR)"
+    while IFS= read -r zone; do
+      [ -z "$zone" ] || info "DRY-RUN pull ERP Drive zone (Drive → machine, replaced files kept in ${ERP_PULL_BACKUP}): ${zone}"
+    done <"$erp_zone_list"
+    rm -f "$erp_zone_list" "$erp_filter"
     return 0
   fi
 
   if [ ! -f "${HOME_DIR}/.rclone-filters-gprj" ]; then
     warn "rclone filter file not found: ${HOME_DIR}/.rclone-filters-gprj"
+    rm -f "$erp_zone_list" "$erp_filter"
     return 0
   fi
 
   if ! command -v rclone >/dev/null 2>&1; then
     warn "rclone command not found."
+    rm -f "$erp_zone_list" "$erp_filter"
     return 0
   fi
 
@@ -2806,6 +2860,7 @@ run_rup_prj() {
       --drive-skip-gdocs \
       --drive-auth-owner-only=true \
       --filter-from='.rclone-filters-gprj' \
+      --filter-from="$erp_filter" \
       --skip-links \
       --stats=30s \
       --stats-one-line \
@@ -2815,6 +2870,9 @@ run_rup_prj() {
   else
     warn "rclone project sync failed."
   fi
+
+  run_erp_pull "$erp_zone_list"
+  rm -f "$erp_zone_list" "$erp_filter"
 }
 
 main() {

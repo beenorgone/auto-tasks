@@ -23,3 +23,6 @@ ivar-documents-organizer/wordquest.lock
 
 # Recoverable files removed through Telegram (never commit document contents).
 ivar-documents-organizer/telegram-trash/
+
+# Keep 2026 tax documents out of version control.
+thue-2026*/

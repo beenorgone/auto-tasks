@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Android Control</title><link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png"><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#102d52">
+  <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/productivity.js" defer></script>
+</head>
+<body>
+<header class="app-header">
+  <img src="/icon.svg" alt="" width="28" height="28"><h1>Android Control</h1>
+  <span class="local">USB · Chỉ trên máy này</span><button id="switch-window" class="text small">Mở cửa sổ app ↗</button>
+</header>
+<main>
+  <article class="viewer" aria-label="Vùng điều khiển điện thoại">
+    <div class="viewer-title">
+      <div class="viewer-heading"><h2 id="view-title">Màn hình điện thoại</h2><span id="video-state">Chưa mở</span></div>
+      <div class="view-actions">
+        <button id="keyboard-focus" class="text" disabled aria-pressed="false" title="Chạm ô nhập trên điện thoại rồi gõ bằng bàn phím máy tính">Gõ trực tiếp</button>
+        <button id="fullscreen" class="text" title="Phóng toàn màn hình điều khiển">Toàn màn hình</button>
+        <button id="toggle-tools" class="text" aria-expanded="true" aria-controls="tools">Ẩn công cụ →</button>
+      </div>
+    </div>
+    <div class="mobile-toolbar" aria-label="Thao tác nhanh điện thoại">
+      <button data-key="back" disabled title="Alt+Shift+B">← Quay lại</button><button data-key="home" disabled title="Alt+Shift+H">⌂ Home</button><button data-key="recents" disabled title="Alt+Shift+R">▣ Gần đây</button><button data-key="volume_down" disabled>Âm −</button><button data-key="volume_up" disabled>Âm +</button><button id="mobile-rotate" disabled>Xoay màn hình</button><button id="mobile-power" disabled>Màn hình vật lý</button>
+    </div>
+    <div class="viewer-workspace">
+    <div class="screen-area">
+      <div id="placeholder"><div class="phone-symbol" aria-hidden="true">▯</div><h3>Điều khiển điện thoại tại đây</h3><p>Cắm USB, mở khóa và cho phép gỡ lỗi.<br>Chọn <strong>Mở màn hình</strong> ở cột bên phải.</p></div>
+      <canvas id="screen" width="576" height="1280" tabindex="0" aria-label="Màn hình điện thoại; chạm để điều khiển" hidden></canvas>
+      <textarea id="keyboard-input" class="keyboard-input" aria-label="Bàn phím trực tiếp cho điện thoại" tabindex="-1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+    </div>
+    <section class="ai-dock" aria-label="AI cạnh màn hình điện thoại">
+      <div class="section-heading"><h2>Trợ lý thao tác</h2><span class="ai-badge">AI</span></div>
+      <p class="hint">Soạn yêu cầu → chép cho AI → kiểm tra kết quả trên điện thoại.</p>
+      <button id="ai-inspect" class="wide">Đọc màn hình cho AI</button>
+      <p id="ai-screen-state" class="hint" role="status">Chưa đọc. Nội dung chỉ nằm trong tab và chỉ được chép khi bạn yêu cầu.</p>
+      <pre id="ai-screen" class="ai-screen" hidden></pre><button id="ai-screen-clear" class="text small">Xóa trạng thái màn hình</button>
+      <label for="ai-task">Bạn muốn làm gì trên điện thoại?</label>
+      <textarea id="ai-task" rows="4" maxlength="4000" placeholder="Ví dụ: Mở Lark, tìm tài liệu hôm nay…" autocomplete="off" spellcheck="false"></textarea>
+      <button id="ai-copy" class="primary wide">Chép yêu cầu cho AI</button>
+      <p id="ai-feedback" class="hint" role="status" aria-live="polite">Chưa kết nối AI trò chuyện. Nút này chỉ sao chép yêu cầu, chưa chạy thao tác.</p>
+      <details class="card tool-group">
+        <summary>Lệnh AI &amp; tái sử dụng</summary>
+        <div class="group-content">
+          <p class="hint">Lệnh dùng trong terminal tại thư mục <code>android-control</code>. AI đọc trạng thái mới trước mỗi thao tác.</p>
+          <div class="command"><code>./android-control devices</code><button class="copy-command text small" data-command="./android-control devices" aria-label="Sao chép lệnh liệt kê điện thoại">Chép</button></div>
+          <div class="command"><code>./android-control snapshot</code><button class="copy-command text small" data-command="./android-control snapshot" aria-label="Sao chép lệnh đọc màn hình">Chép</button></div>
+          <div class="command"><code>./android-control open lark</code><button class="copy-command text small" data-command="./android-control open lark" aria-label="Sao chép lệnh mở Lark">Chép</button></div>
+          <p class="hint">Sao chép lệnh không thực thi trên điện thoại.</p>
+        </div>
+      </details>
+    </section>
+    </div>
+  </article>
+  <aside id="tools" aria-label="Công cụ điều khiển">
+    <div class="tools-scroll">
+      <section class="card connection">
+        <div class="section-heading"><h2>Điện thoại</h2><button id="refresh" class="text small" title="Tìm lại thiết bị USB">Làm mới</button></div>
+        <label class="sr-only" for="device">Điện thoại USB</label><select id="device"><option value="">Đang tìm điện thoại…</option></select>
+        <div class="steps" aria-label="Trạng thái kết nối"><span id="step-usb">1 · USB</span><span id="step-ready">2 · Sẵn sàng</span><span id="step-control">3 · Điều khiển</span></div>
+        <p id="status" role="status">Đang kết nối bảng điều khiển…</p>
+        <button id="browser" class="primary" disabled>Mở màn hình</button>
+        <div class="split-actions"><button id="native" disabled>Chỉ màn hình ↗</button><button id="stop" disabled>Dừng</button></div>
+      </section>
+      <section class="card">
+        <h2>Điều hướng</h2>
+        <div class="navigation"><button data-key="back" disabled title="Quay lại">← Quay lại</button><button data-key="home" disabled>⌂ Trang chính</button><button data-key="recents" disabled>▣ Gần đây</button><button data-key="wake" disabled>Đánh thức</button></div>
+        <button id="screen-power" class="wide text" disabled>Tắt màn hình vật lý</button>
+        <div class="apps"><button data-app="zalo" disabled>Zalo</button><button data-app="lark" disabled>Lark</button><button data-app="telegram" disabled>Telegram</button><button data-app="settings" disabled>Cài đặt</button></div>
+      </section>
+      <details class="card tool-group" id="workflow-panel">
+        <summary>Quy trình thao tác</summary>
+        <div class="group-content">
+          <label for="flow-name">Tên quy trình</label><input id="flow-name" maxlength="60" placeholder="Ví dụ: Kiểm tra công việc">
+          <label for="flow-step">Thêm bước</label><select id="flow-step"><option value="open:lark">Mở Lark</option><option value="open:zalo">Mở Zalo</option><option value="open:telegram">Mở Telegram</option><option value="open:settings">Mở Cài đặt</option><option value="key:home">Về Home</option><option value="key:back">Quay lại</option><option value="key:recents">App gần đây</option><option value="inspect:screen">Đọc màn hình</option></select>
+          <div class="split-actions"><button id="flow-add">Thêm bước</button><button id="flow-clear">Xóa</button></div>
+          <ol id="flow-steps" class="flow-steps"></ol>
+          <div class="split-actions"><button id="flow-save">Lưu quy trình</button><button id="flow-load">Nạp</button></div>
+          <label for="flow-saved">Quy trình đã lưu trên máy này</label><select id="flow-saved"></select><button id="flow-delete" class="text wide">Xóa quy trình đã lưu</button>
+          <div class="split-actions"><button id="flow-next" class="primary">Bắt đầu / bước tiếp</button><button id="flow-stop">Dừng</button></div>
+          <p id="flow-status" class="hint" role="status">Sẵn sàng. Mỗi bước cần bấm xác nhận; không tự gửi tin.</p>
+        </div>
+      </details>
+      <details class="card tool-group">
+        <summary>Chuyển tệp vào điện thoại</summary><div class="group-content">
+          <label for="file-upload" id="file-drop" class="file-drop">Kéo thả một tệp vào đây hoặc bấm chọn<input id="file-upload" type="file"></label>
+          <p id="file-name" class="hint">Chưa chọn tệp · tối đa 100 MB.</p>
+          <button id="file-send" class="primary wide" disabled>Chuyển vào Download/Android-Control</button>
+          <p id="file-status" class="hint" role="status">Chỉ chuyển khi bấm nút. Không tự mở hoặc gửi tệp qua ứng dụng.</p>
+        </div>
+      </details>
+      <details class="card tool-group"><summary>Phím tắt</summary><div class="group-content"><p class="hint">Alt + Shift + phím bên dưới. Không kích hoạt khi đang soạn văn bản.</p><div id="shortcut-list"></div><button id="shortcut-reset" class="text wide">Khôi phục mặc định</button><p id="shortcut-status" class="hint" role="status">Lưu phím tắt trên máy này.</p></div></details>
+      <details id="quick-settings" class="card tool-group">
+        <summary>Cài đặt nhanh điện thoại</summary>
+        <div class="group-content quick-settings">
+          <div class="quick-heading"><span id="quick-status" class="hint">Chỉ đọc khi mở nhóm này.</span><button id="quick-read" class="text small">Đọc lại</button></div>
+          <fieldset><legend>Màn hình</legend>
+            <label class="check-line"><input id="quick-auto" type="checkbox" disabled> Độ sáng tự động</label>
+            <label for="quick-brightness">Độ sáng <output id="brightness-value">—</output></label>
+            <input id="quick-brightness" type="range" min="5" max="255" disabled>
+            <label for="quick-timeout">Tự tắt màn hình</label>
+            <select id="quick-timeout" disabled><option value="15000">15 giây</option><option value="30000">30 giây</option><option value="60000">1 phút</option><option value="120000">2 phút</option><option value="300000">5 phút</option><option value="600000">10 phút</option></select>
+            <button class="quick-apply wide" data-settings="display" disabled>Áp dụng màn hình</button>
+          </fieldset>
+          <fieldset><legend>Âm thanh &amp; rung</legend>
+            <label for="quick-media">Âm lượng đa phương tiện <output id="media-value">—</output></label><input id="quick-media" type="range" min="0" max="15" disabled>
+            <label for="quick-ring">Âm lượng chuông <output id="ring-value">—</output></label><input id="quick-ring" type="range" min="0" max="15" disabled>
+            <label class="check-line"><input id="quick-vibrate" type="checkbox" disabled> Rung khi đổ chuông</label>
+            <button class="quick-apply wide" data-settings="audio" disabled>Áp dụng âm thanh</button>
+          </fieldset>
+          <fieldset><legend>Sạc &amp; xử lý</legend>
+            <label class="check-line"><input id="quick-fast" type="checkbox" disabled> Sạc nhanh có dây</label>
+            <label class="check-line"><input id="quick-super" type="checkbox" disabled> Sạc siêu nhanh có dây</label>
+            <label class="check-line"><input id="quick-processing" type="checkbox" disabled> Tăng cường xử lý</label>
+            <p class="hint">Tăng cường xử lý có thể làm máy nóng hơn. Mục không hỗ trợ sẽ bị khóa.</p>
+            <button class="quick-apply wide" data-settings="power" disabled>Áp dụng sạc &amp; xử lý</button>
+          </fieldset>
+        </div>
+      </details>
+      <details class="card tool-group compose" open>
+        <summary>Soạn &amp; dán tiếng Việt</summary>
+        <div class="group-content">
+          <label for="draft">Văn bản cần dán</label><textarea id="draft" rows="3" maxlength="8000" placeholder="Chạm đúng ô trên điện thoại rồi dán nội dung…" autocomplete="off" spellcheck="false"></textarea>
+          <div class="compose-actions"><button id="paste" class="primary" disabled>Dán vào điện thoại</button><button id="clear" class="text" title="Xóa văn bản ở ô soạn này">Xóa</button></div>
+          <p class="hint">Chỉ dán vào ô đang chọn, không tự gửi. Không lưu bản nháp.</p>
+        </div>
+      </details>
+      <details class="card tool-group">
+        <summary>Gỡ lỗi USB &amp; kết nối</summary>
+        <div class="group-content">
+          <p class="hint">Tạm tắt để dùng ứng dụng yêu cầu tắt USB debugging. Điều khiển sẽ ngắt.</p>
+          <button id="pause" class="wide" disabled>Tạm tắt USB debugging</button>
+          <p class="hint"><strong>Bật lại trên điện thoại:</strong> Cài đặt → Tùy chọn nhà phát triển → Gỡ lỗi USB. Sau đó bấm Làm mới.</p>
+          <p class="hint">Chuyển chế độ sẽ đóng phiên cũ. Nếu có cửa sổ desktop đang điều khiển, đóng cửa sổ đó trước.</p>
+        </div>
+      </details>
+    </div>
+    <p id="notice" class="notice" role="status" aria-live="polite">Chọn đúng ô nhập trước khi dán. Tránh thao tác đồng thời trên điện thoại.</p>
+  </aside>
+</main>
+<dialog id="pause-dialog"><h2>Tạm tắt USB debugging?</h2><p>Cửa sổ điều khiển sẽ đóng. Bạn cần dùng điện thoại trực tiếp để bật lại Gỡ lỗi USB khi muốn kết nối tiếp.</p><div class="dialog-actions"><button id="pause-cancel">Hủy</button><button id="pause-confirm" class="danger">Tắt và ngắt điều khiển</button></div></dialog>
+</body></html>

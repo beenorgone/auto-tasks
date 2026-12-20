@@ -5,7 +5,7 @@
   <title>Android Control</title><link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png"><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#102d52">
   <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/productivity.js" defer></script>
 </head>
-<body>
+<body class="menus-collapsed">
 <header class="app-header">
   <img src="/icon.svg" alt="" width="28" height="28"><h1>Android Control</h1>
   <span class="local">USB · Chỉ trên máy này</span><button id="switch-window" class="text small">Mở cửa sổ app ↗</button>
@@ -15,12 +15,13 @@
     <div class="viewer-title">
       <div class="viewer-heading"><h2 id="view-title">Màn hình điện thoại</h2><span id="video-state">Chưa mở</span></div>
       <div class="view-actions">
+        <button id="toggle-menus" class="text" aria-expanded="false" aria-controls="app-groups phone-toolbar" title="Mở nhóm ứng dụng và thao tác nhanh">☰ Menu</button>
         <button id="keyboard-focus" class="text" disabled aria-pressed="false" title="Chạm ô nhập trên điện thoại rồi gõ bằng bàn phím máy tính">Gõ trực tiếp</button>
         <button id="fullscreen" class="text" title="Phóng toàn màn hình điều khiển">Toàn màn hình</button>
         <button id="toggle-tools" class="text" aria-expanded="true" aria-controls="tools">Ẩn công cụ →</button>
       </div>
     </div>
-    <div class="mobile-toolbar" aria-label="Thao tác nhanh điện thoại">
+    <div id="phone-toolbar" class="mobile-toolbar" aria-label="Thao tác nhanh điện thoại">
       <button data-key="back" disabled title="Alt+Shift+B">← Quay lại</button><button data-key="home" disabled title="Alt+Shift+H">⌂ Home</button><button data-key="recents" disabled title="Alt+Shift+R">▣ Gần đây</button><button data-key="volume_down" disabled>Âm −</button><button data-key="volume_up" disabled>Âm +</button><button id="mobile-rotate" disabled>Xoay màn hình</button><button id="mobile-power" disabled>Màn hình vật lý</button>
     </div>
     <div class="viewer-workspace">
@@ -29,7 +30,27 @@
       <canvas id="screen" width="576" height="1280" tabindex="0" aria-label="Màn hình điện thoại; chạm để điều khiển" hidden></canvas>
       <textarea id="keyboard-input" class="keyboard-input" aria-label="Bàn phím trực tiếp cho điện thoại" tabindex="-1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
     </div>
-    <section class="ai-dock" aria-label="AI cạnh màn hình điện thoại">
+
+    </div>
+  </article>
+  <aside id="tools" aria-label="Công cụ điều khiển">
+    <div class="tools-scroll">
+      <section class="card connection">
+        <div class="section-heading"><h2>Điện thoại</h2><button id="refresh" class="text small" title="Tìm lại thiết bị USB">Làm mới</button></div>
+        <label class="sr-only" for="device">Điện thoại USB</label><select id="device"><option value="">Đang tìm điện thoại…</option></select>
+        <div class="steps" aria-label="Trạng thái kết nối"><span id="step-usb">1 · USB</span><span id="step-ready">2 · Sẵn sàng</span><span id="step-control">3 · Điều khiển</span></div>
+        <p id="status" role="status">Đang kết nối bảng điều khiển…</p>
+        <button id="browser" class="primary" disabled>Mở màn hình</button>
+        <div class="split-actions"><button id="native" disabled>Chỉ màn hình ↗</button><button id="stop" disabled>Dừng</button></div>
+      </section>
+      <section class="card">
+        <h2>Điều hướng</h2>
+        <div class="navigation"><button data-key="back" disabled title="Quay lại">← Quay lại</button><button data-key="home" disabled>⌂ Trang chính</button><button data-key="recents" disabled>▣ Gần đây</button><button data-key="wake" disabled>Đánh thức</button></div>
+        <button id="screen-power" class="wide text" disabled>Tắt màn hình vật lý</button>
+        <div class="apps"><button data-app="zalo" disabled>Zalo</button><button data-app="lark" disabled>Lark</button><button data-app="telegram" disabled>Telegram</button><button data-app="settings" disabled>Cài đặt</button></div>
+      </section>
+    <details class="card tool-group ai-dock">
+      <summary>Trợ lý thao tác · AI</summary><div class="group-content">
       <div class="section-heading"><h2>Trợ lý thao tác</h2><span class="ai-badge">AI</span></div>
       <p class="hint">Soạn yêu cầu → chép cho AI → kiểm tra kết quả trên điện thoại.</p>
       <button id="ai-inspect" class="wide">Đọc màn hình cho AI</button>
@@ -49,25 +70,7 @@
           <p class="hint">Sao chép lệnh không thực thi trên điện thoại.</p>
         </div>
       </details>
-    </section>
-    </div>
-  </article>
-  <aside id="tools" aria-label="Công cụ điều khiển">
-    <div class="tools-scroll">
-      <section class="card connection">
-        <div class="section-heading"><h2>Điện thoại</h2><button id="refresh" class="text small" title="Tìm lại thiết bị USB">Làm mới</button></div>
-        <label class="sr-only" for="device">Điện thoại USB</label><select id="device"><option value="">Đang tìm điện thoại…</option></select>
-        <div class="steps" aria-label="Trạng thái kết nối"><span id="step-usb">1 · USB</span><span id="step-ready">2 · Sẵn sàng</span><span id="step-control">3 · Điều khiển</span></div>
-        <p id="status" role="status">Đang kết nối bảng điều khiển…</p>
-        <button id="browser" class="primary" disabled>Mở màn hình</button>
-        <div class="split-actions"><button id="native" disabled>Chỉ màn hình ↗</button><button id="stop" disabled>Dừng</button></div>
-      </section>
-      <section class="card">
-        <h2>Điều hướng</h2>
-        <div class="navigation"><button data-key="back" disabled title="Quay lại">← Quay lại</button><button data-key="home" disabled>⌂ Trang chính</button><button data-key="recents" disabled>▣ Gần đây</button><button data-key="wake" disabled>Đánh thức</button></div>
-        <button id="screen-power" class="wide text" disabled>Tắt màn hình vật lý</button>
-        <div class="apps"><button data-app="zalo" disabled>Zalo</button><button data-app="lark" disabled>Lark</button><button data-app="telegram" disabled>Telegram</button><button data-app="settings" disabled>Cài đặt</button></div>
-      </section>
+    </div></details>
       <details class="card tool-group" id="workflow-panel">
         <summary>Quy trình thao tác</summary>
         <div class="group-content">

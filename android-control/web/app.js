@@ -129,6 +129,11 @@ function fitScreen(){
   if(canvas.style.height!==height)canvas.style.height=height;
 }
 new ResizeObserver(fitScreen).observe(document.querySelector('.screen-area'));
+$('toggle-menus').addEventListener('click',()=>{
+  const collapsed=document.body.classList.toggle('menus-collapsed');
+  $('toggle-menus').setAttribute('aria-expanded',String(!collapsed));
+  $('toggle-menus').textContent=collapsed?'☰ Menu':'⌃ Thu menu';
+});
 $('toggle-tools').addEventListener('click',()=>{
   const hidden=document.body.classList.toggle('tools-hidden');
   $('toggle-tools').setAttribute('aria-expanded',String(!hidden));

@@ -17,7 +17,11 @@ class BankStatementTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.source = self.root / 'bank'
         self.source.mkdir()
-        self.id = bank.save_source(self.root, {'kind': 'local', 'label': 'Bank A', 'path': str(self.source), 'enabled': True})
+        self.id = 'a' * 32
+        with bank.database(self.root) as db, db:
+            db.execute('INSERT INTO sources(id,label,kind,path,enabled,erp_source_id,remote_enabled) VALUES(?,?,?,?,1,?,1)',
+                       (self.id, 'Bank A', 'local', str(self.source), 'source-a'))
+            db.execute('INSERT INTO settings VALUES("sources_checked",?)', (str(int(time.time())),))
 
     def file(self, name='statement.xlsx', content=b'xlsx-test'):
         path = self.source / name
@@ -59,7 +63,14 @@ class BankStatementTests(unittest.TestCase):
     def test_duplicate_across_local_sources_is_server_acknowledged(self):
         self.file()
         self.run_upload()
-        bank.save_source(self.root, {'kind': 'local', 'label': 'Second source', 'path': str(self.source), 'enabled': True})
+        second = self.source / 'second'
+        second.mkdir()
+        target = second / 'same.xlsx'
+        target.write_bytes(b'xlsx-test')
+        os.utime(target, (time.time() - 60, time.time() - 60))
+        with bank.database(self.root) as db, db:
+            db.execute('INSERT INTO sources(id,label,kind,path,enabled,erp_source_id,remote_enabled) VALUES(?,?,?,?,1,?,1)',
+                       ('b' * 32, 'Second source', 'local', str(second), 'source-b'))
         self.run_upload({'status': 'duplicate', 'batch_id': 21})
         self.assertEqual(bank.snapshot(self.root)['counts'], {'duplicate': 1, 'imported': 1})
 
@@ -85,6 +96,40 @@ class BankStatementTests(unittest.TestCase):
         self.file()
         self.run_upload({'status': 'ok'})
         self.assertEqual(bank.snapshot(self.root)['files'][0]['state'], 'error')
+
+    def test_remote_disabled_source_cannot_upload(self):
+        self.file()
+        with bank.database(self.root) as db, db:
+            db.execute('UPDATE sources SET remote_enabled=0')
+        self.run_upload().request.assert_not_called()
+
+    def test_new_source_requires_accounting_configuration(self):
+        with self.assertRaises(ValueError):
+            bank.save_source(self.root, {'kind': 'local', 'label': 'Local only', 'path': str(self.source)})
+
+    def test_source_sync_preserves_consent_and_import_history(self):
+        self.file()
+        self.run_upload()
+        client = Mock()
+        client.request.return_value = (200, {'sources': [
+            {'id': 'source-a', 'label': 'Central name', 'path': str(self.source), 'enabled': False},
+            {'id': 'source-new', 'label': 'New machine folder', 'path': str(self.root / 'new'), 'enabled': True}]})
+        with patch.object(bank.workflows, 'load_credential', return_value={'user': 'accountant', 'password': 'private'}), \
+             patch.object(bank.intake, 'IntakeClient', return_value=client):
+            bank.sync_sources(self.root, force=True)
+        sources = {r['erp_source_id']: r for r in bank.snapshot(self.root)['sources']}
+        self.assertEqual(sources['source-a']['enabled'], 1)
+        self.assertEqual(sources['source-a']['remote_enabled'], 0)
+        self.assertEqual(sources['source-new']['enabled'], 0)
+        self.assertEqual(bank.snapshot(self.root)['counts'], {'imported': 1})
+
+    def test_stale_config_network_error_stops_upload(self):
+        self.file()
+        with bank.database(self.root) as db, db:
+            db.execute('DELETE FROM settings')
+        self.run_upload(error=bank.intake.IntakeError('Timeout', status=0))
+        self.assertEqual(bank.snapshot(self.root)['files'], [])
+        self.assertIn('tạm dừng', bank.snapshot(self.root)['sources'][0]['error'])
 
     def test_drive_cannot_be_configured_as_desktop_proxy(self):
         with self.assertRaises(ValueError):

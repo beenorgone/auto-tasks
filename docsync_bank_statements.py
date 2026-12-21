@@ -41,13 +41,18 @@ def database(root):
                        'next_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, outcome TEXT NOT NULL DEFAULT "", '
                        'PRIMARY KEY(source_id,path))')
             db.execute('CREATE INDEX IF NOT EXISTS bank_file_queue ON files(state,next_at,updated_at)')
+            columns = {row[1] for row in db.execute('PRAGMA table_info(sources)')}
+            for column, definition in [('erp_source_id', 'TEXT NOT NULL DEFAULT ""'), ('remote_enabled', 'INTEGER NOT NULL DEFAULT 0')]:
+                if column not in columns:
+                    db.execute(f'ALTER TABLE sources ADD COLUMN {column} {definition}')
+            db.execute('CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)')
         yield db
     finally:
         db.close()
 
 
 def save_source(root, data):
-    """Require an explicit local directory; Drive sources belong to EIM on the server."""
+    """Require an explicit local directory; Source definitions belong to Accounting; this machine only approves folder access."""
     kind, path = data.get('kind'), str(data.get('path', '')).strip()
     label = str(data.get('label', '')).strip()
     if kind != 'local' or not label or len(label) > 100 or len(path) > 2048:
@@ -64,6 +69,9 @@ def save_source(root, data):
         raise ValueError('Mã nguồn không hợp lệ.')
     with database(root) as db, db:
         old = db.execute('SELECT * FROM sources WHERE id=?', (source_id,)).fetchone()
+        if not old or not old['erp_source_id']:
+            raise ValueError('Tạo nguồn ở Kế toán rồi đồng bộ nguồn; máy chỉ cấp quyền đọc thư mục.')
+        label = old['label']
         if old and (old['path'] != path or old['kind'] != kind):
             raise ValueError('Tạo nguồn mới khi đổi vị trí để giữ đúng lịch sử nguồn cũ.')
         if not old and db.execute('SELECT COUNT(*) FROM sources').fetchone()[0] >= 20:
@@ -85,7 +93,12 @@ def snapshot(root):
 
 
 def act(root, data):
-    if data.get('action') == 'save':
+    if data.get('action') == 'sync':
+        try:
+            sync_sources(root, force=True)
+        except intake.IntakeError as error:
+            raise ValueError('Không đồng bộ được nguồn Kế toán; kiểm tài khoản và kết nối.') from error
+    elif data.get('action') == 'save':
         save_source(root, data)
     elif data.get('action') == 'retry':
         with database(root) as db, db:
@@ -93,6 +106,44 @@ def act(root, data):
     else:
         raise ValueError('Thao tác không hợp lệ.')
     return snapshot(root)
+
+
+def sync_sources(root, force=False):
+    """Mirror Accounting definitions, preserving local read consent; stale remote config never authorizes upload."""
+    now = int(time.time())
+    with database(root) as db:
+        checked = db.execute('SELECT value FROM settings WHERE name="sources_checked"').fetchone()
+        if not force and checked and now - int(checked[0]) < INTERVAL:
+            return
+    credential = workflows.load_credential(for_erp=True)
+    client = intake.IntakeClient(os.getenv('DOCSYNC_ERP_URL', intake.DEFAULT_ORIGIN), credential['user'], credential['password'])
+    _, response = client.request(ROUTE + '/sources')
+    sources = response.get('sources')
+    if not isinstance(sources, list) or len(sources) > 20:
+        raise ValueError('Không đọc đủ cấu hình nguồn Kế toán.')
+    seen_ids, seen_paths = set(), set()
+    for source in sources:
+        if (not isinstance(source, dict) or not re.fullmatch(r'[a-z0-9_-]{1,40}', str(source.get('id', '')))
+                or type(source.get('enabled')) is not bool or not isinstance(source.get('label'), str)
+                or not isinstance(source.get('path'), str) or not source['path'].startswith('/')
+                or len(source['path']) > 2048 or '\x00' in source['path']
+                or source['id'] in seen_ids or source['path'] in seen_paths):
+            raise ValueError('Cấu hình nguồn Kế toán không hợp lệ hoặc trùng thư mục.')
+        seen_ids.add(source['id'])
+        seen_paths.add(source['path'])
+    with database(root) as db, db:
+        db.execute('UPDATE sources SET remote_enabled=0')
+        for source in sources:
+            old = db.execute('SELECT * FROM sources WHERE erp_source_id=? OR path=? ORDER BY id LIMIT 2', (source['id'], source['path'])).fetchall()
+            if len(old) > 1 or (old and old[0]['path'] != source['path']):
+                raise ValueError('Nguồn máy xung đột thư mục; kiểm lại trước khi cấp quyền đọc.')
+            if old:
+                db.execute('UPDATE sources SET label=?,erp_source_id=?,remote_enabled=? WHERE id=?',
+                           (source['label'], source['id'], int(source['enabled']), old[0]['id']))
+            else:
+                db.execute('INSERT INTO sources(id,label,kind,path,enabled,erp_source_id,remote_enabled) VALUES(?,?,?,?,0,?,?)',
+                           (uuid4().hex, source['label'], 'local', source['path'], source['id'], int(source['enabled'])))
+        db.execute('INSERT INTO settings(name,value) VALUES("sources_checked",?) ON CONFLICT(name) DO UPDATE SET value=excluded.value', (str(now),))
 
 
 def local_files(source):
@@ -137,15 +188,21 @@ def scan(root, source):
 def process_one(root):
     """Claim one durable upload; bounded retries and no invoice or payment-confirmation actions."""
     now = int(time.time())
+    try:
+        sync_sources(root)
+    except (intake.IntakeError, OSError, ValueError, KeyError):
+        with database(root) as db, db:
+            db.execute('UPDATE sources SET error=? WHERE enabled=1', ('Chưa đồng bộ được nguồn Kế toán; tạm dừng gửi, kiểm kết nối và đồng bộ lại.',))
+        return
     with database(root) as db:
-        sources = [dict(r) for r in db.execute('SELECT * FROM sources WHERE enabled=1 AND next_scan<=? ORDER BY next_scan LIMIT 1', (now,))]
+        sources = [dict(r) for r in db.execute('SELECT * FROM sources WHERE enabled=1 AND remote_enabled=1 AND next_scan<=? ORDER BY next_scan LIMIT 1', (now,))]
     for source in sources:
         scan(root, source)
     with database(root) as db, db:
         # A worker interruption may have lost the HTTP response; SHA idempotency makes replay safe.
         db.execute('UPDATE files SET state="pending" WHERE state="sending" AND updated_at<?', (now - 300,))
-        row = db.execute('SELECT f.*,s.kind,s.path AS base FROM files f JOIN sources s ON s.id=f.source_id '
-                         'WHERE s.enabled=1 AND f.state="pending" AND f.next_at<=? ORDER BY f.updated_at LIMIT 1', (now,)).fetchone()
+        row = db.execute('SELECT f.*,s.kind,s.path AS base,s.erp_source_id FROM files f JOIN sources s ON s.id=f.source_id '
+                         'WHERE s.enabled=1 AND s.remote_enabled=1 AND s.erp_source_id<>"" AND f.state="pending" AND f.next_at<=? ORDER BY f.updated_at LIMIT 1', (now,)).fetchone()
         if row is None:
             return
         row = dict(row)
@@ -174,7 +231,7 @@ def process_one(root):
         with tempfile.TemporaryFile() as stream:
             stream.write(content)
             stream.seek(0)
-            _, result = client.request(ROUTE, upload=(Path(row['path']).name, stream, len(content), {'sha256': sha}))
+            _, result = client.request(ROUTE, upload=(Path(row['path']).name, stream, len(content), {'sha256': sha, 'source_id': row['erp_source_id'], 'file_id': row['path'], 'revision': row['signature']}))
         if result.get('status') not in ('imported', 'duplicate') or not isinstance(result.get('batch_id'), int):
             raise ValueError('API chưa xác nhận lượt nhập; cần kiểm tra ERP.')
         state, note = result['status'], 'Lượt nạp ERP #' + str(result['batch_id'])

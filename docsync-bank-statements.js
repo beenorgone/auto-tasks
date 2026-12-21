@@ -39,8 +39,8 @@
       el('sources').replaceChildren();
       data.sources.forEach(source => {
         const card = text('section', ''); card.className = 'card';
-        card.append(text('h2', source.label), text('p', source.path), text('p', source.enabled ? 'Đang bật' : 'Đang tắt'), text('p', source.last_scan ? 'Quét đủ gần nhất: ' + new Date(source.last_scan * 1000).toLocaleString('vi') : 'Chưa quét'), text('p', source.error));
-        const button = text('button', 'Sửa / bật tắt'); button.addEventListener('click', () => edit(source)); card.append(button);
+        card.append(text('h2', source.label), text('p', source.path), text('p', source.erp_source_id ? (source.remote_enabled ? 'Kế toán: đang bật' : 'Kế toán: đang tắt') : 'Chưa liên kết nguồn Kế toán — cần đồng bộ'), text('p', source.enabled ? 'Máy đã cấp quyền đọc' : 'Máy chưa cấp quyền đọc'), text('p', source.last_scan ? 'Quét đủ gần nhất: ' + new Date(source.last_scan * 1000).toLocaleString('vi') : 'Chưa quét'), text('p', source.error));
+        const button = text('button', 'Quyền đọc trên máy'); button.addEventListener('click', () => edit(source)); card.append(button);
         const retry = text('button', 'Thử lại file lỗi'); retry.addEventListener('click', () => load({ action: 'retry', id: source.id })); card.append(retry);
         el('sources').append(card);
       });
@@ -51,7 +51,7 @@
     } catch (error) { el('feedback').textContent = error.message; el('source-feedback').textContent = error.message; return false; }
     finally { document.querySelectorAll('button').forEach(button => { button.disabled = false; }); }
   }
-  el('add').addEventListener('click', () => edit());
+  el('sync').addEventListener('click', () => load({ action: 'sync' }));
   el('close').addEventListener('click', () => dialog.close());
   el('refresh').addEventListener('click', () => load());
   el('search').addEventListener('input', renderFiles);

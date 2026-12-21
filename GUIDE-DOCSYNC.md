@@ -535,3 +535,11 @@ ERP (Storage Link) chép file PO/NCC thẳng lên Drive vào các thư mục g�
   chỗ trên máy nhưng bản cũ còn nằm trên Drive) vào `_DocSync backup/erp-zones-<thời điểm>/` trên Drive; file chỉ có
   trên Drive sẽ về máy ở lần kéo đầu. Có file cùng tên khác nội dung thì dừng vùng đó để xử lý tay.
 - Đánh dấu vùng đã chuyển: `ivar-documents-organizer/erp-zones-migrated.json`.
+
+## Nạp sao kê cho Kế toán
+
+Khai nguồn Drive hoặc thư mục máy tại **Kế toán/Tài chính → Nguồn sao kê**. Với thư mục máy,
+mở **DocSync → Sao kê ngân hàng → Đồng bộ nguồn Kế toán**, rồi cấp quyền đọc trên đúng máy.
+Kế toán quản lý đường dẫn và bật/tắt; DocSync giữ chấp thuận đọc cục bộ. EIM dùng sổ ngân hàng qua API.
+Chi tiết định dạng, quyền, lỗi/retry, lưu bản gốc và cách triển khai:
+[Hướng dẫn sao kê nhiều nguồn](docs/BANK-STATEMENT-INTAKE.md).

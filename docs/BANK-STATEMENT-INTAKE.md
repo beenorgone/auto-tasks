@@ -1,41 +1,49 @@
-# Sao kê kế toán — nhiều nguồn
+# Sao kê kế toán — desktop ưu tiên
 
-Điểm đích là **Kế toán → Import → Nạp sao kê mới**: file từ nguồn dùng cùng bộ nhập với tải tay,
-xuất hiện trong **Các lượt import** và hàng đợi hiện có. Báo cáo tiền về/EIM đọc dữ liệu sau nhập.
+Nguồn thuộc **Kế toán → Nguồn sao kê**; kết quả vào **Import → Nạp sao kê mới / Các lượt import** và hàng đợi hiện hữu.
+EIM đọc sổ ngân hàng qua API để so biên bản và hóa đơn; không sở hữu cấu hình nguồn hoặc phát hành hóa đơn trong luồng này.
 
-Hai đường nhận file độc lập:
+Khai nhiều thư mục DocSync bằng đường dẫn tuyệt đối trên máy. Nguồn Drive giữ kết nối/thư mục gốc và khai thêm
+`desktop_path` tới bản sao local. Không còn cron đọc file Drive trên server. Đồng bộ nguồn xuống DocSync,
+cấp quyền đọc từng thư mục trên đúng máy. Nguồn mới mặc định tắt; máy chỉ giữ chấp thuận đọc, Kế toán quản lý cấu hình.
 
-* **Google Drive → Kế toán trực tiếp trên server:** cấu hình tại Kế toán/Tài chính → Nguồn sao kê, dùng tài khoản
-  Storage Link đã kết nối. Không dùng rclone hay máy cá nhân làm cầu nối. Mỗi thư mục Drive là một nguồn;
-  thư mục con khai riêng. Nguồn mới mặc định tắt, quét lại mỗi 6 giờ và xử lý từng đợt trên cron server.
-* **Nhiều thư mục trên máy → DocSync:** khai thư mục tuyệt đối tại Kế toán → Nguồn sao kê; mở `/bank-statements` trong app local, đồng bộ nguồn
-  rồi cấp quyền đọc trên máy. Quét đệ quy 15 phút/lần trong watcher hiện hữu, file ổn định ít nhất 20 giây; tối đa 20 nguồn,
-  2.000 file/nguồn. Nguồn lỗi không ngăn nguồn khác. Không dịch chuyển/xóa file gốc.
+Trước khi mở/hash/bóc tách file, DocSync kiểm quyền rồi gọi preflight tra **cùng tài khoản + cùng kỳ từ/đến**.
+Ngày trong tên file thắng năm/quý của thư mục; chưa đủ nhận diện thì cần Force. Kỳ đã có được bỏ qua dù đổi tên,
+đổi nguồn hoặc khác định dạng: không đọc lại, không bổ sung bản gốc, không ghi đè lượt cũ. Force yêu cầu xác nhận,
+cho đọc lại để tạo lượt kiểm mới qua dedup ngân hàng; giao dịch cũ không bị sửa đè hoặc cộng tiền lần hai.
 
-Nguồn máy dùng credential ERP hiện hữu của từng người (Workflows); phía site cần Application Password đã duyệt,
-quyền ngân hàng và luồng riêng `erp_bank_statements`. API mới:
-`POST /wp-json/ivar/v1/intake/bank-statements` multipart `file`, `sha256`, `source_id`, `file_id`, `revision`. Cấu hình được đọc qua
-`GET /wp-json/ivar/v1/intake/bank-statements/sources` (chỉ nguồn DocSync của chủ credential).
-Không có chế độ dựng nháp/phát hành hóa đơn trong luồng này.
+**Chạy ngay trên desktop** tại DocSync gửi yêu cầu và xử lý một file ngay. Tại Kế toán, nút cùng tên gửi job tới máy;
+DocSync nhận trong chu kỳ kiểm cấu hình 30 giây (phụ thuộc vòng watcher). Có trạng thái chờ/đang chạy/xong/lỗi và
+**Dừng lượt yêu cầu**. Dừng có hiệu lực với các file chờ sau khi máy nhận lệnh. Lịch thường: quét đệ quy 15 phút,
+file ổn định 20 giây, tối đa 20 nguồn và 2.000 file/nguồn. Không dịch chuyển hoặc xóa bản gốc.
 
-XLSX/CSV ≤ 10 MB, tối đa 20.000 dòng; ERP kiểm kỳ, số dư và xác định tài khoản duy nhất từ nội dung, không đoán
-theo tên thư mục. File trùng SHA trên cùng tài khoản trả `duplicate`; dòng chồng kỳ/Sepay dùng dedup ngân hàng chung.
-PDF/ảnh/XLS/ZIP và file lớn cần kế toán kiểm tra, được hiện ở hàng cần xử lý. Không báo hoàn tất khi API chưa xác nhận.
-Lỗi mạng thử lại tối đa 4 lần; lỗi quyền dừng để người vận hành xử lý rồi bấm Thử lại file lỗi.
+Parser PHP desktop được sinh từ đúng source Finance, không có bản parser viết riêng:
 
-`/bank-statements` hiện tổng trạng thái và 100 file gần nhất, tìm trong phạm vi đã nêu. Kết quả xử lý có ID lượt nhập
-ERP để mở tab Import kiểm tra. Trạng thái nguồn/quét và kết quả giao nhận riêng; app hiển thị không đồng nghĩa watcher
-đang chạy. Nguồn mới được lưu tắt; bật khi ERP/guard đã triển khai và tài khoản ngân hàng có số TK nhận diện.
+```sh
+php tools/build-finance-statement-desktop.php --output=/path/to/DocSync/statement-parser
+```
 
-Báo cáo ở ERP Tài chính → Tiền về & hóa đơn. Nguồn GHTK/Viettel/Shopee/GHN/Khác; loại tiền từ Hà Mạnh Tuấn
-và nộp tiền mặt khỏi báo cáo, không loại khỏi sổ. GHTK có bằng chứng shop/ngày/tiền ròng mới đối chiếu tự động;
-các nguồn khác cần liên kết/chứng từ phù hợp. Chỉ cảnh báo thiếu HĐ để kế toán xử lý bù.
+Chạy lệnh trong repo theme sau mỗi lần thay parser/domain, đồng bộ bundle cùng phiên bản site. DocSync kiểm manifest
+và fingerprint trước khi đọc sao kê. Cần PHP CLI với mbstring, zip, XML. Chỉ XLSX/CSV ≤ 10 MB, 20.000 dòng,
+XLSX giải nén ≤ 40 MB. Desktop kiểm mẫu/tài khoản/kỳ/số dư; gửi raw rows và bản gốc riêng tư. Server kiểm lại
+raw rows, SHA và quyền, dùng bộ nhập hiện hữu. Bản gốc giữ ngoài webroot, tải cần quyền/PIN/nonce.
+PDF/ảnh/XLS/ZIP hiện cần kế toán kiểm, chưa OCR. Bảng DocSync hiển thị 100 file gần nhất.
 
-Triển khai cần đồng bộ theme Finance (schema 1.19), MU App Password Guard, EIM và Storage Link trước khi bật nguồn;
-DocSync cần restart app và watcher sau khi code đã được kiểm tra. Không cần tạo service mới.
+API dưới `/wp-json/ivar/v1/intake/bank-statements`:
 
-Nguồn DocSync cũng cấu hình tại Kế toán. Trên máy chọn **Đồng bộ nguồn Kế toán**, rồi cấp quyền đọc cho nguồn
-trên đúng máy. Nguồn cũ giữ lịch sử/cho phép đọc; đồng bộ theo đúng đường dẫn để liên kết mã nguồn server.
-Nguồn chưa liên kết hoặc đã tắt ở Kế toán không được gửi. Cấu hình hết hạn mà không đồng bộ được thì dừng gửi;
-server kiểm lại mã nguồn, enabled và chủ credential cho từng upload. Không còn tạo/sửa đường dẫn nguồn ở máy.
-Server lưu bản gốc riêng tư ngoài webroot, liên kết lượt nhập; EIM chỉ dùng dữ liệu ngân hàng qua API.
+- `GET /access`: chẩn đoán quyền và parser version, không mở file.
+- `GET /sources`: chỉ nguồn có đường dẫn desktop thuộc chủ credential, kèm job mới nhất.
+- `GET /preflight`: `source_id`, `file_id` tương đối, `force=0/1`; trả `exists/new/needs_identity/force_allowed`.
+- `POST /run`: yêu cầu chạy nguồn đã bật; `POST /progress`: báo trạng thái/counts của đúng job chưa dừng.
+- `POST` multipart: `file`, `sha256`, `source_id`, `file_id`, `revision`, `force`, `desktop_payload` JSON theo protocol `ivar_fin_statement_desktop/v1`.
+
+Lỗi 403 `fin_statement_denied`: nếu `/intake/flows` thiếu hẳn `erp_bank_statements`, cần triển khai **cả hai file MU
+App Password Guard** từ theme vào `wp-content/mu-plugins/` đúng cấu trúc. Pull theme chưa cập nhật MU.
+Sau đó duyệt riêng **Nạp sao kê ngân hàng** cho user của credential DocSync trong Cài đặt ERP → Integrations →
+Ứng dụng kết nối; user còn cần quyền import ngân hàng, nguồn thuộc chủ và tính năng `bank_import` đang bật.
+Không tự cấp tất cả luồng. DocSync báo lỗi nguồn và dừng trước khi đọc file nếu thiếu quyền. Sửa xong đồng bộ nguồn
+và bấm Chạy ngay. Mất mạng thử lại tối đa 4 lần, chưa được API xác nhận thì không đánh dấu đã nhập.
+
+Triển khai theme schema 1.20, MU Guard và bundle desktop cùng nhau; restart app/watcher sau kiểm thử.
+Chỉ báo khoản chưa khớp/thiếu hóa đơn để kế toán xử lý bù. Sao kê ghi Có là bằng chứng tiền về; tiền từ Hà Mạnh Tuấn
+hoặc nộp tiền mặt được loại khỏi báo cáo này, vẫn giữ sổ.

@@ -540,6 +540,8 @@ ERP (Storage Link) chép file PO/NCC thẳng lên Drive vào các thư mục g�
 
 Khai nguồn Drive hoặc thư mục máy tại **Kế toán/Tài chính → Nguồn sao kê**. Với thư mục máy,
 mở **DocSync → Sao kê ngân hàng → Đồng bộ nguồn Kế toán**, rồi cấp quyền đọc trên đúng máy.
-Kế toán quản lý đường dẫn và bật/tắt; DocSync giữ chấp thuận đọc cục bộ. EIM dùng sổ ngân hàng qua API.
+Nguồn Drive cần đường dẫn bản sao local. Kế toán quản lý đường dẫn và bật/tắt; DocSync giữ chấp thuận đọc cục bộ.
+Tra tài khoản + kỳ trước khi mở file; đã có thì bỏ qua, chỉ Force mới đọc lại. Bấm Chạy ngay trên desktop để xử lý
+ngay, kiểm quyền trước. EIM dùng sổ ngân hàng qua API.
 Chi tiết định dạng, quyền, lỗi/retry, lưu bản gốc và cách triển khai:
 [Hướng dẫn sao kê nhiều nguồn](docs/BANK-STATEMENT-INTAKE.md).

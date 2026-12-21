@@ -21,6 +21,17 @@
     data.files.filter(row => `${row.source_label} ${row.path} ${row.outcome}`.toLocaleLowerCase('vi').includes(term)).forEach(row => {
       const tr = document.createElement('tr');
       tr.append(text('td', row.source_label + ' / ' + row.path), text('td', data.states[row.state] || row.state), text('td', row.outcome || 'Chờ lượt xử lý'));
+      if (/\.(xlsx|csv)$/i.test(row.path) && row.state !== 'sending') {
+        const button = text('button', 'Force đọc lại');
+        button.addEventListener('click', () => {
+          el('force-file').textContent = row.source_label + ' / ' + row.path;
+          el('force-confirmed').checked = false;
+          el('force-form').dataset.source = row.source_id;
+          el('force-form').dataset.path = row.path;
+          el('force-dialog').showModal();
+        });
+        tr.lastChild.append(document.createElement('br'), button);
+      }
       el('files').append(tr);
     });
   }
@@ -40,8 +51,9 @@
       data.sources.forEach(source => {
         const card = text('section', ''); card.className = 'card';
         card.append(text('h2', source.label), text('p', source.path), text('p', source.erp_source_id ? (source.remote_enabled ? 'Kế toán: đang bật' : 'Kế toán: đang tắt') : 'Chưa liên kết nguồn Kế toán — cần đồng bộ'), text('p', source.enabled ? 'Máy đã cấp quyền đọc' : 'Máy chưa cấp quyền đọc'), text('p', source.last_scan ? 'Quét đủ gần nhất: ' + new Date(source.last_scan * 1000).toLocaleString('vi') : 'Chưa quét'), text('p', source.error));
+        if (source.request_status) card.append(text('p', 'Lượt yêu cầu: ' + ({ running: 'đang xử lý', done: 'xong vòng xử lý', error: 'cần xử lý lỗi', stopped: 'đã dừng' }[source.request_status] || source.request_status)));
         const button = text('button', 'Quyền đọc trên máy'); button.addEventListener('click', () => edit(source)); card.append(button);
-        const retry = text('button', 'Thử lại file lỗi'); retry.addEventListener('click', () => load({ action: 'retry', id: source.id })); card.append(retry);
+        const retry = text('button', 'Chạy ngay trên desktop'); retry.addEventListener('click', () => load({ action: 'run', id: source.id })); card.append(retry);
         el('sources').append(card);
       });
       el('counts').textContent = Object.entries(data.counts).map(([key, value]) => `${data.states[key] || key}: ${value}`).join(' · ') || 'Chưa nhận file. Thêm nguồn và bật khi sẵn sàng.';
@@ -59,6 +71,13 @@
     event.preventDefault();
     const saved = await load({ action: 'save', kind: 'local', id: form.elements.id.value, label: form.elements.label.value, path: form.elements.path.value, enabled: form.elements.enabled.checked });
     if (saved) dialog.close();
+  });
+  el('force-close').addEventListener('click', () => el('force-dialog').close());
+  el('force-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!el('force-confirmed').checked) return;
+    const form = event.currentTarget;
+    if (await load({ action: 'force_file', id: form.dataset.source, path: form.dataset.path, confirmed: true })) el('force-dialog').close();
   });
   load();
 })();

@@ -63,7 +63,7 @@ class IntakeClient:
         }
         self.opener = build_opener(NoRedirect())
 
-    def request(self, path, *, query=None, upload=None):
+    def request(self, path, *, query=None, upload=None, json_body=None):
         url = self.origin + path
         if query:
             url += '?' + urlencode(query)
@@ -72,6 +72,11 @@ class IntakeClient:
         if upload:
             multipart_headers, data = multipart(*upload)
             headers.update(multipart_headers)
+        if json_body is not None:
+            if upload is not None:
+                raise IntakeError('Không gửi đồng thời JSON và file.')
+            data = json.dumps(json_body, ensure_ascii=False).encode('utf-8')
+            headers['Content-Type'] = 'application/json'
         request = Request(url, data=data, headers=headers)
         try:
             with self.opener.open(request, timeout=45) as response:

@@ -525,9 +525,10 @@ class AppHandler(BaseHTTPRequestHandler):
         try:
             result = bank_statements.snapshot(APP_STATE.year_root) if payload is None else bank_statements.act(APP_STATE.year_root, payload)
             self.send_json(HTTPStatus.OK, result)
-        except (OSError, ValueError, sqlite3.Error):
-            self.send_json(HTTPStatus.BAD_REQUEST, {'message': 'Không lưu/đọc được nguồn sao kê. Kiểm tên, đường dẫn thư mục và giới hạn 20 nguồn.'})
-
+        except (ValueError, workflows.intake.IntakeError) as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {'message': str(error)[:700]})
+        except (OSError, sqlite3.Error):
+            self.send_json(HTTPStatus.BAD_REQUEST, {'message': 'Không lưu/đọc được nguồn sao kê. Kiểm thư mục và cơ sở dữ liệu cục bộ.'})
 
     def sources_reply(self, payload=None) -> None:
         try:

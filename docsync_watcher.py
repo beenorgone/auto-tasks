@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from docsync_paths import workspace_paths
 import docsync_workflows as workflows
+import docsync_bank_statements as bank_statements
 
 ROOT = Path(__file__).resolve().parent
 POLL_SECONDS = 5
@@ -51,6 +52,11 @@ class Queue:
 
 
 def main():
+    def process_uploads(root, rules):
+        if any(rules[key][0] for key in workflows.AUTO_FLOWS):
+            workflows.process_one(root)
+        bank_statements.process_one(root)
+
     def current(paths):
         return {**snapshot(PURCHASE.intake_paths(paths=paths)),
                 **PURCHASE.snapshot(PURCHASE.purchase_root(paths=paths))}
@@ -79,10 +85,10 @@ def main():
             if upload is not None and upload.done():
                 completed, upload = upload, None
                 completed.result()
-            if upload is None and any(rules[key][0] for key in workflows.AUTO_FLOWS):
-                upload = uploads.submit(workflows.process_one, root)
+            if upload is None:
+                upload = uploads.submit(process_uploads, root, rules)
             last_error = None
-        except (OSError, sqlite3.Error) as error:
+        except (OSError, ValueError, sqlite3.Error) as error:
             if str(error) != last_error:
                 print(f'Không đọc được trạng thái DocSync Workflows: {error}', flush=True)
                 last_error = str(error)

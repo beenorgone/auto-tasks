@@ -29,6 +29,7 @@ from docsync_layout import TOPICS, system_file_routes
 from docsync_paths import save_workspace_paths, settings_payload, state_directory, work_root, workspace_paths
 import docsync_daily as daily
 import docsync_workflows as workflows
+import docsync_bank_statements as bank_statements
 from docsync_history import decide as decide_history_file, render_today
 import sqlite3
 
@@ -42,8 +43,10 @@ DEFAULT_PORT = 8787
 MAX_LOG_LINES = 400
 DAY_ACTIONS = {f"/api/day/{action}": action for action in ("credential", "types", "targets", "record", "attach")}
 TABS = (("/", "Tổng quan"), ("/day", "File & lịch sử"),
+        ("/bank-statements", "Sao kê ngân hàng"),
         ("/telegram", "Telegram"), ("/sources", "Nguồn tải"), ("/workflows", "Workflows"), ("/settings", "Cài đặt"))
-APP_ASSETS = {"/assets/telegram.js": ("docsync-telegram-inbox.js", "text/javascript"),
+APP_ASSETS = {"/assets/bank-statements.js": ("docsync-bank-statements.js", "text/javascript"),
+              "/assets/telegram.js": ("docsync-telegram-inbox.js", "text/javascript"),
               "/assets/sources.js": ("docsync-sources.js", "text/javascript"),
               "/assets/sources.css": ("docsync-sources.css", "text/css"),
               "/assets/telegram.css": ("docsync-telegram-inbox.css", "text/css"),
@@ -52,7 +55,7 @@ APP_ASSETS = {"/assets/telegram.js": ("docsync-telegram-inbox.js", "text/javascr
               "/assets/history.js": ("docsync-history.js", "text/javascript"),
               "/assets/settings.js": ("docsync-settings.js", "text/javascript"),
               "/assets/file-actions.js": ("docsync-file-actions.js", "text/javascript")}
-TAB_TEMPLATES = {"/sources": "docsync-sources.html", "/telegram": "docsync-telegram-inbox.html", "/workflows": "docsync-workflows.html", "/day": "docsync-day.html", "/settings": "docsync-settings.html"}
+TAB_TEMPLATES = {"/bank-statements": "docsync-bank-statements.html", "/sources": "docsync-sources.html", "/telegram": "docsync-telegram-inbox.html", "/workflows": "docsync-workflows.html", "/day": "docsync-day.html", "/settings": "docsync-settings.html"}
 HISTORY_COMMANDS = {"xem trước": "preview", "phân loại": "apply",
                     "docsync preview": "preview", "docsync apply": "apply"}
 
@@ -198,7 +201,7 @@ APP_STATE = RunState()
 
 def add_app_tabs(document: bytes, current: str, language: str = "vi") -> bytes:
     links = []
-    english = ("Overview", "Files & history", "Telegram", "Sources", "Workflows", "Settings")
+    english = ("Overview", "Files & history", "Bank statements", "Telegram", "Sources", "Workflows", "Settings")
     for (url, label), translated in zip(TABS, english):
         active = ' aria-current="page"' if url == current else ''
         href = '/?lang=en' if url == '/' and language == 'en' else url
@@ -369,6 +372,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if not self.local_request():
             return
         path, _, query = self.path.partition("?")
+        if path == '/api/bank-statements':
+            self.bank_statements_reply()
+            return
         if path == "/":
             language = "en" if query == "lang=en" else "vi"
             body = page(APP_STATE.csrf_token, language).encode("utf-8")
@@ -453,7 +459,7 @@ class AppHandler(BaseHTTPRequestHandler):
         if not self.local_request():
             return
         action = DAY_ACTIONS.get(self.path)
-        if action is None and self.path not in ("/api/sources", "/api/telegram/decision", "/api/run", "/api/settings", "/api/settings/rules", "/api/workflows",
+        if action is None and self.path not in ("/api/bank-statements", "/api/sources", "/api/telegram/decision", "/api/run", "/api/settings", "/api/settings/rules", "/api/workflows",
                                                "/api/workflows/credential", "/api/history/classify", "/api/files/actions"):
             self.send_json(HTTPStatus.NOT_FOUND, {"message": "Not found."})
             return
@@ -463,13 +469,16 @@ class AppHandler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             limit = {"/api/sources": 1048576, "/api/settings/rules": 262144, "/api/settings": 32768,
-                     "/api/history/classify": 16384, "/api/files/actions": 131072}.get(
+                     "/api/bank-statements": 16384, "/api/history/classify": 16384, "/api/files/actions": 131072}.get(
                 self.path, 16384 if action else 2048)
             if not 2 <= length <= limit:
                 raise ValueError
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError
+            if self.path == '/api/bank-statements':
+                self.bank_statements_reply(payload)
+                return
             if self.path == "/api/sources":
                 self.sources_reply(payload)
                 return
@@ -511,6 +520,14 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         started, message = APP_STATE.start(mode, sync_project)
         self.send_json(HTTPStatus.ACCEPTED if started else HTTPStatus.CONFLICT, {"message": message, **APP_STATE.snapshot()})
+
+    def bank_statements_reply(self, payload=None):
+        try:
+            result = bank_statements.snapshot(APP_STATE.year_root) if payload is None else bank_statements.act(APP_STATE.year_root, payload)
+            self.send_json(HTTPStatus.OK, result)
+        except (OSError, ValueError, sqlite3.Error):
+            self.send_json(HTTPStatus.BAD_REQUEST, {'message': 'Không lưu/đọc được nguồn sao kê. Kiểm tên, đường dẫn thư mục và giới hạn 20 nguồn.'})
+
 
     def sources_reply(self, payload=None) -> None:
         try:

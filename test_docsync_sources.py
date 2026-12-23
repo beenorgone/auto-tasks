@@ -38,8 +38,9 @@ class SourceTests(unittest.TestCase):
     def start(self, sid):
         return self.act(action='start', source_id=sid, browser_id=self.browser)['job']
 
-    def plan(self, job, items):
-        return self.act(action='plan', run_id=job['id'], browser_id=self.browser, items=items)['items']
+    def plan(self, job, items, month=None):
+        extra = {'month': month or job['months'][0]} if job.get('backfill_id') else {}
+        return self.act(action='plan', run_id=job['id'], browser_id=self.browser, items=items, **extra)['items']
 
     def record(self, day='2026-11-30', key='P:1577098138597433344'):
         stamp = sources.day(day)
@@ -70,6 +71,80 @@ class SourceTests(unittest.TestCase):
         self.act(action='profile', browser_id=second, label='Other Chrome')
         self.save('ghtk_carrier', account='Different', shop='S999', browser_id=second)
         self.assertEqual(3, len(sources.snapshot(self.root)['sources']))
+
+    def backfill(self):
+        sid = self.save('ghtk_carrier', first_day='2026-12-01')
+        task = self.act(action='backfill_create', source_id=sid)['backfill']
+        self.assertEqual(task, self.act(action='backfill_create', source_id=sid)['backfill'])
+        self.assertEqual([], sources.snapshot(self.root)['runs'])
+        job = self.act(action='start', source_id=sid, browser_id=self.browser, backfill_id=task['id'])['job']
+        return sid, task, job
+
+    def test_backfill_requires_eim_coverage_and_does_not_truncate_or_change_source_dates(self):
+        sid, task, job = self.backfill()
+        self.assertEqual('2025-12-01', job['first_day'])
+        self.assertEqual('2026-12-03', job['today'])
+        records = [{'key': f'BC{1000+i}.S12734516.301125', 'day': '2025-11-30', 'name': ''} for i in range(32)]
+        with self.assertRaises(sources.Conflict):
+            self.plan(job, [])
+        self.act(action='eim_inventory', run_id=job['id'], browser_id=self.browser, names=[], complete=True)
+        with self.assertRaises(ValueError):
+            self.plan(job, records)
+        records = [{'key': f'BC{1000+i}.S12734516.011225', 'day': '2025-12-01', 'name': ''} for i in range(32)]
+        self.assertEqual(32, len(self.plan(job, records)))
+        self.assertEqual('2026-12-01', sources.snapshot(self.root)['sources'][0]['first_day'])
+        with self.assertRaises(sources.Conflict):
+            self.act(action='done', run_id=job['id'], browser_id=self.browser)
+
+    def test_backfill_skip_needs_exact_eim_name_and_completed_task_cannot_restart(self):
+        sid, task, job = self.backfill()
+        name = 'bien_ban_doi_soat_S12734516_TA_1793555058_897.xlsx'
+        record = {'key': 'BC1000.S12734516.011225', 'day': '2025-12-01', 'name': ''}
+        self.act(action='eim_inventory', run_id=job['id'], browser_id=self.browser, names=[name], complete=True)
+        self.plan(job, [record])
+        for key, candidate in [('BC9999.S12734516.011225', name), (record['key'], name.replace('_897.', '_898.'))]:
+            with self.assertRaises(sources.Conflict):
+                self.act(action='eim_skip', run_id=job['id'], browser_id=self.browser, key=key, name=candidate)
+        self.act(action='eim_skip', run_id=job['id'], browser_id=self.browser, key=record['key'], name=name)
+        self.assertFalse((self.root / name).exists())
+        with self.assertRaises(sources.Conflict):
+            self.act(action='done', run_id=job['id'], browser_id=self.browser)
+        self.act(action='month_done', run_id=job['id'], browser_id=self.browser, month=job['months'][0])
+        for month in job['months'][1:]:
+            self.plan(job, [], month)
+            self.act(action='month_done', run_id=job['id'], browser_id=self.browser, month=month)
+        self.act(action='done', run_id=job['id'], browser_id=self.browser)
+        self.assertEqual(1, sources.snapshot(self.root)['backfills'][0]['completed'])
+        with self.assertRaises(sources.Conflict):
+            self.act(action='start', source_id=sid, browser_id=self.browser, backfill_id=task['id'])
+
+    def test_backfill_resume_rechecks_eim_and_preserves_missing_items(self):
+        sid, task, job = self.backfill()
+        name = 'bien_ban_doi_soat_S12734516_TA_1793555058_897.xlsx'
+        records = [{'key': f'BC{i}.S12734516.011225', 'day': '2025-12-01', 'name': ''} for i in (1000, 1001)]
+        self.act(action='eim_inventory', run_id=job['id'], browser_id=self.browser, names=[name], complete=True)
+        self.plan(job, records)
+        self.act(action='eim_skip', run_id=job['id'], browser_id=self.browser, key=records[0]['key'], name=name)
+        self.act(action='cancel', run_id=job['id'], browser_id=self.browser)
+        resumed = self.act(action='start', source_id=sid, browser_id=self.browser, backfill_id=task['id'])['job']
+        self.act(action='eim_inventory', run_id=resumed['id'], browser_id=self.browser, names=[name], complete=True)
+        self.assertEqual([records[1]], self.plan(resumed, records))
+
+    def test_months_cannot_be_skipped_or_mixed_and_empty_months_are_resumable(self):
+        sid, task, job = self.backfill()
+        self.act(action='eim_inventory', run_id=job['id'], browser_id=self.browser, names=[], complete=True)
+        self.assertEqual(['2025-12', '2026-01'], job['months'][:2])
+        with self.assertRaises(sources.Conflict):
+            self.plan(job, [], '2026-01')
+        with self.assertRaises(ValueError):
+            self.plan(job, [{'key': 'BC1000.S12734516.010126', 'day': '2026-01-01', 'name': ''}])
+        self.plan(job, [])
+        with self.assertRaises(sources.Conflict):
+            self.act(action='month_done', run_id=job['id'], browser_id=self.browser, month='2026-01')
+        self.act(action='month_done', run_id=job['id'], browser_id=self.browser, month='2025-12')
+        self.act(action='cancel', run_id=job['id'], browser_id=self.browser)
+        resumed = self.act(action='start', source_id=sid, browser_id=self.browser, backfill_id=task['id'])['job']
+        self.assertEqual('2026-01', resumed['months'][0])
 
     def test_wrong_profile_and_concurrent_start_rejected(self):
         sid = self.save()

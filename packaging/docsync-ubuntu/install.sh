@@ -3,11 +3,14 @@
 set -eu
 umask 077
 
-case "${1-}" in
-    '') start_services=true ;;
-    --no-start) start_services=false ;;
-    *) echo "Cách dùng: $0 [--no-start]" >&2; exit 2 ;;
-esac
+start_services=true
+for argument in "$@"; do
+    shift
+    case "$argument" in
+        --no-start) start_services=false ;;
+        *) set -- "$@" "$argument" ;;   # folder options go to docsync_setup.py
+    esac
+done
 
 if [ "$(id -u)" -eq 0 ]; then
     echo 'Chạy bộ cài bằng tài khoản Ubuntu thường.' >&2
@@ -19,6 +22,11 @@ if ! /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))'; the
 fi
 
 bundle=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case " $* " in
+    *' --help '*|*' -h '*)
+        echo "Cách dùng: $0 [--no-start] [tùy chọn thư mục]"
+        PYTHONPATH="$bundle/app" PYTHONDONTWRITEBYTECODE=1 exec /usr/bin/python3 "$bundle/app/docsync_setup.py" --help ;;
+esac
 data="$HOME/.local/share/docsync"
 app="$data/app"
 bin="$HOME/.local/bin"
@@ -46,22 +54,7 @@ for wheel in "$bundle"/wheels/*.whl; do
     /usr/bin/python3 -m zipfile -e "$wheel" "$stage/vendor"
 done
 PYTHONPATH="$stage/vendor" /usr/bin/python3 -c 'import xlrd'
-PYTHONPATH="$stage" /usr/bin/python3 - <<'PY'
-from pathlib import Path
-from docsync_paths import workspace_config, workspace_defaults, save_workspace_paths
-
-if not workspace_config().exists():
-    defaults = workspace_defaults()
-    local_accounting = Path.home() / 'Documents' / 'DocSync Accounting'
-    for directory in (Path(defaults['DOCSYNC_ROOT']), local_accounting):
-        directory.mkdir(parents=True, exist_ok=True)
-    save_workspace_paths({
-        'DOCSYNC_ROOT': defaults['DOCSYNC_ROOT'],
-        'IVAR_DATA': str(local_accounting),
-        'DOCSYNC_DOCUMENTS_SCAN': '',
-        'DOCSYNC_DOWNLOADS_SCAN': '',
-    })
-PY
+PYTHONPATH="$stage" /usr/bin/python3 "$stage/docsync_setup.py" "$@"
 
 mv -T -- "$stage" "$app"
 ln -s "$app/ubuntu-launch" "$bin/docsync"
@@ -75,4 +68,13 @@ if [ "$start_services" = true ]; then
     systemctl --user daemon-reload
     systemctl --user enable --now $services
 fi
-printf 'DocSync đã cài tại %s\nMở từ menu ứng dụng hoặc vào http://127.0.0.1:8787/\n' "$app"
+printf '\nDocSync %s đã cài tại %s\nMở từ menu ứng dụng hoặc vào http://127.0.0.1:8787/\nĐổi đường dẫn: %s configure\n' \
+    "$(cat "$app/VERSION")" "$app" "$bin/docsync-ubuntu"
+while read -r tool package purpose; do
+    command -v "$tool" >/dev/null 2>&1 || printf 'Chưa có %s (sudo apt install %s): %s\n' "$tool" "$package" "$purpose"
+done <<'TOOLS'
+pdftotext poppler-utils đọc nội dung PDF
+tesseract tesseract-ocr đọc ảnh và PDF scan, thêm tesseract-ocr-vie cho tiếng Việt
+php php-cli bóc tách sao kê, thêm php-mbstring php-xml php-zip
+rclone rclone đồng bộ và đẩy file lên Google Drive
+TOOLS

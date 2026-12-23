@@ -17,6 +17,11 @@ case "${1:-status}" in
         systemctl --user start ivar-document-sync-app.service
         exec xdg-open http://127.0.0.1:8787/
         ;;
+    configure)
+        shift
+        PYTHONPATH="$app" /usr/bin/python3 "$app/docsync_setup.py" "$@"
+        exec systemctl --user try-restart ivar-document-sync-app.service ivar-watcher.service
+        ;;
     status) exec systemctl --user status ivar-document-sync-app.service ivar-watcher.service --no-pager ;;
-    *) echo "Cách dùng: $0 [open|status]" >&2; exit 2 ;;
+    *) echo "Cách dùng: $0 [open|status|configure]" >&2; exit 2 ;;
 esac

@@ -3,8 +3,138 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 const adapter=fs.readFileSync('chrome-extension/docsync-sources/adapters.js','utf8');
-function page(html,url){const dom=new JSDOM(html,{url,runScripts:'outside-only'});dom.window.HTMLElement.prototype.getBoundingClientRect=function(){return {width:100,height:30};};dom.window.setTimeout=fn=>setTimeout(fn,0);dom.window.eval(adapter+'\nwindow.sourcePage=sourcePage;');return dom.window;}
+function page(html,url){const dom=new JSDOM(html,{url,runScripts:'outside-only'});dom.window.HTMLElement.prototype.getBoundingClientRect=function(){return {width:100,height:30};};dom.window.setTimeout=fn=>setTimeout(fn,0);dom.window.eval(adapter+'\nwindow.sourcePage=sourcePage;window.eimSourcePage=eimSourcePage;');return dom.window;}
 const args={shop:'S12734516',first_day:'2026-11-30',today:'2026-12-03',url:'https://khachhang.giaohangtietkiem.vn/web/chat-order/t/8907446466677520402_31'};
+test('EIM inventory asserts actual pagination and refuses filtered or login pages',()=>{
+ const url='https://ivarvietnam.com/vanhanh/?eim_view=eim-carrier&eim_step=files&eim_report_page_carrier_delivery=2';
+ const w=page('<div class="eim-report-pager"><span class="displaying-num">Trang 2 / 3</span></div><table class="eim-rtable"><thead><tr><th>Thanh toán</th></tr></thead><tbody><tr data-report-id="7"><td><a class="eim-rt-file" title="exact.xlsx">short</a></td></tr></tbody></table>',url);
+
+ const result=w.eimSourcePage(2);assert.deepEqual(Array.from(result.names),['exact.xlsx']);assert.equal(result.pages,3);
+ assert.throws(()=>w.eimSourcePage(1),/coverage/);
+ w.history.replaceState({},'',url+'&eim_report_f_carrier_delivery=review');assert.throws(()=>w.eimSourcePage(2),/coverage/);
+ w.history.replaceState({},'',url);w.document.body.innerHTML='<form id="loginform"></form>';assert.throws(()=>w.eimSourcePage(2),/login/);w.close();
+});
+test('source stops on throttling before clicking export',async()=>{
+ const w=page('<p>Too many requests</p><button>Xuất excel</button>',args.url);
+ await assert.rejects(()=>w.sourcePage('paymentExport',args),/rate_limit/);w.close();
+});
+test('EIM chooses the largest offered file page size and keeps its validated URL',()=>{
+ const url='https://ivarvietnam.com/vanhanh/?eim_view=eim-carrier&eim_step=files';
+ const w=page(`<div class="eim-report-page-size"><select><option value="${url}&amp;eim_report_pp_carrier_delivery=10">10</option><option value="${url}&amp;eim_report_pp_carrier_delivery=100">100</option></select></div>`,url);
+ const result=w.eimSourcePage(1,'max');const chosen=new URL(result.pageSizeUrl);assert.equal(chosen.searchParams.get('eim_report_pp_carrier_delivery'),'100');assert.equal(chosen.searchParams.get('eim_report_page_carrier_delivery'),'1');w.close();
+});
+test('EIM page-size links can omit the optional files-step parameter',()=>{
+ const url='https://ivarvietnam.com/vanhanh/?eim_view=eim-carrier&eim_step=files';
+ const w=page('<div class="eim-report-page-size"><select><option value="/vanhanh/?eim_view=eim-carrier&amp;eim_report_pp_carrier_delivery=100">100</option></select></div>',url);
+ const result=w.eimSourcePage(1,'max',true);assert.equal(result.ok,true);const selected=new URL(result.value.pageSizeUrl);
+ assert.equal(selected.searchParams.get('eim_step'),'files');assert.equal(selected.searchParams.get('eim_report_pp_carrier_delivery'),'100');w.close();
+});
+test('invalid EIM size link keeps the current URL while login failures remain fatal',()=>{
+ const url='https://ivarvietnam.com/vanhanh/?eim_view=eim-carrier&eim_step=files';
+ const w=page('<div class="eim-report-page-size"><select><option value="https://other.example/">100</option></select></div>',url);
+ const result=w.eimSourcePage(1,'max',true);assert.equal(result.ok,true);assert.equal(result.value.pageSizeUrl,url);assert.match(result.value.warning,/page-size/);
+ w.document.body.innerHTML='<form id="loginform"></form>';const denied=w.eimSourcePage(1,'max',true);assert.equal(denied.ok,false);assert.equal(denied.error,'login');w.close();
+});
+test('hidden login widgets do not reject the authenticated EIM file table',()=>{
+ const url='https://ivarvietnam.com/vanhanh/?eim_view=eim-carrier&eim_step=files';
+ const w=page('<form id="loginform" style="display:none"><input type="password"></form><table class="eim-rtable"><thead><tr><th>Thanh toán</th></tr></thead><tbody><tr data-report-id="7"><td><a class="eim-rt-file">report.xlsx</a></td></tr></tbody></table>',url);
+ for(const node of w.document.querySelectorAll('#loginform,input[type="password"]'))node.getBoundingClientRect=()=>({width:0,height:0});
+ const result=w.eimSourcePage(1,'inventory',true);assert.equal(result.ok,true);assert.equal(result.value.names[0],'report.xlsx');w.close();
+});
+test('an unexpected EIM route is a route error, not an authentication assertion',()=>{
+ const w=page('<p>File list</p>','https://ivarvietnam.com/vanhanh/?eim_view=other');
+ const result=w.eimSourcePage(1,'max',true);assert.equal(result.ok,false);assert.equal(result.error,'coverage:eim-route');w.close();
+});
+test('GHTK selects the largest actual page-size option before scanning',async()=>{
+ const url='https://khachhang.giaohangtietkiem.vn/web/dong-tien/lich-su-doi-soat';
+ const w=page('<div class="nft-pagination-options-size-changer"><div class="nft-select-selector">10 / trang</div></div><div class="nft-select-dropdown"><div class="nft-select-item-option">20 / trang</div><div id="maximum" class="nft-select-item-option">100 / trang</div></div>',url);
+ w.document.querySelector('#maximum').onclick=()=>{w.document.querySelector('.nft-select-selector').textContent='100 / trang';};
+ assert.equal((await w.sourcePage('paymentMaxPage',{...args,url})).size,100);w.close();
+});
+test('GHTK plain footer dropdown selects the largest newly displayed option',async()=>{
+ const url='https://khachhang.giaohangtietkiem.vn/web/dong-tien/lich-su-doi-soat';
+ const w=page('<footer>Hiển thị <button id="size">25</button> trên trang</footer>',url);
+ w.document.querySelector('#size').onclick=()=>{
+  const menu=w.document.createElement('div');menu.id='options';
+  for(const size of [25,50,100]){const item=w.document.createElement('div');item.textContent=size;item.onclick=()=>{w.document.querySelector('#size').textContent=size;menu.remove();};menu.appendChild(item);}w.document.body.appendChild(menu);
+ };
+ assert.equal((await w.sourcePage('paymentMaxPage',{...args,url})).size,100);assert.equal(w.document.querySelector('#size').textContent,'100');w.close();
+});
+test('unavailable page-size control preserves pagination instead of failing the acquisition',async()=>{
+ const url='https://khachhang.giaohangtietkiem.vn/web/dong-tien/lich-su-doi-soat';
+ const w=page('<footer>Hiển thị <button disabled>25</button> trên trang</footer>',url);
+ const result=await w.sourcePage('paymentMaxPage',{...args,url});assert.equal(result.unchanged,true);assert.equal(result.warning,'coverage');w.close();
+});
+test('serialized adapter preserves the real failure reason across the Chrome script boundary',async()=>{
+ const w=page('<p>Too many requests</p>',args.url);
+ const standalone=w.eval('('+w.sourcePage.toString()+')');
+ const result=await standalone('paymentMaxPage',{...args,return_errors:true});assert.equal(result.ok,false);assert.equal(result.error,'rate_limit');w.close();
+});
+test('runner unwraps adapter results and preserves specific coverage failures',async()=>{
+ const vm=require('node:vm');
+ const code=fs.readFileSync('chrome-extension/docsync-sources/runner.js','utf8').split('(async()=>{')[0];
+ let reply={ok:true,value:{unchanged:true,warning:'coverage:page-size-control'}},requested;
+ const context=vm.createContext({document:{querySelector:()=>({textContent:''})},location:{hash:'#run'},URL,Date,setTimeout,sourcePage:()=>{},
+  chrome:{storage:{session:{get:async()=>({})}},tabs:{get:async()=>({url:'https://khachhang.giaohangtietkiem.vn/web/dong-tien/lich-su-doi-soat'})},scripting:{executeScript:async params=>{requested=params;return [{result:reply}];}},downloads:{onDeterminingFilename:{addListener(){}}}}});
+ vm.runInContext(code,context);
+ assert.equal((await vm.runInContext("page('paymentMaxPage')",context)).unchanged,true);assert.equal(requested.args[1].return_errors,true);
+ reply={ok:false,error:'coverage:month-header'};await assert.rejects(()=>vm.runInContext("page('paymentMonthInit')",context),/coverage:month-header/);
+});
+function calendarPage(extra=''){
+ const url='https://khachhang.giaohangtietkiem.vn/web/dong-tien/lich-su-doi-soat';
+ const w=page('<section id="modal"><h3>Tùy chọn khoảng thời gian</h3><div id="navigation"><svg id="prev"></svg><span id="month">Tháng 12 2026</span><svg id="next"></svg></div><div id="days"></div><button id="confirm" disabled>Xác nhận</button></section><div class="nft-empty"></div>'+extra,url);
+ w.SVGElement.prototype.getBoundingClientRect=()=>({width:16,height:16});
+ let month=11,year=2026;w.chosen=[];w.confirmed=0;w.moves=0;
+ const draw=()=>{
+  w.document.querySelector('#month').textContent=`Tháng ${month+1} ${year}`;
+  const days=w.document.querySelector('#days');days.innerHTML='';
+  const first=new Date(Date.UTC(year,month,1)),offset=first.getUTCDay();
+  for(let i=0;i<42;i++){
+   const stamp=new Date(Date.UTC(year,month,1-offset+i)),day=stamp.getUTCDate();
+   const cell=w.document.createElement('div'),label=w.document.createElement('span');label.textContent=day;
+   cell.appendChild(label);days.appendChild(cell);
+   label.onclick=()=>{cell.className='selected';w.chosen.push(stamp.toISOString().slice(0,10));w.document.querySelector('#confirm').disabled=w.chosen.length<2;};
+  }
+ };
+ w.document.querySelector('#prev').onclick=()=>{if(--month<0){month=11;year--;}w.moves++;draw();};
+ w.document.querySelector('#next').onclick=()=>{if(++month>11){month=0;year++;}w.moves++;draw();};
+ w.document.querySelector('#confirm').onclick=()=>{w.confirmed++;w.document.querySelector('#modal').remove();};draw();
+ return w;
+}
+test('screenshot calendar selects December in previous year without date inputs or next-month duplicates',async()=>{
+ const w=calendarPage(),url=w.location.href;
+ const result=await w.sourcePage('paymentMonthInit',{...args,url,month:'2025-12'});
+ assert.equal(result.end,'2025-12-31');assert.equal(w.moves,12);assert.deepEqual(w.chosen,['2025-12-01','2025-12-31']);assert.equal(w.confirmed,1);w.close();
+});
+test('screenshot calendar bounds current month to today and rejects out-of-month sessions',async()=>{
+ const w=calendarPage('<table><tbody><tr><td>BC1000.S12734516.010126</td><td><button>Xuất excel</button></td></tr></tbody></table>'),url=w.location.href;
+ await assert.rejects(()=>w.sourcePage('paymentMonthInit',{...args,url,month:'2026-12'}),/coverage:month-filter/);
+ assert.deepEqual(w.chosen,['2026-12-01','2026-12-03']);w.close();
+});
+test('custom GHTK footer chooses maximum native page size instead of treating it as fixed',async()=>{
+ const url='https://khachhang.giaohangtietkiem.vn/web/dong-tien/lich-su-doi-soat';
+ const w=page('<footer>Hiển thị <select><option>25</option><option>50</option><option>100</option></select> trên trang</footer>',url);
+ assert.equal((await w.sourcePage('paymentMaxPage',{...args,url})).size,100);assert.equal(w.document.querySelector('select').value,'100');w.close();
+});
+test('known EIM filename cancels only the attributed export and records a skip',async()=>{
+ const vm=require('node:vm'),events={addListener(){}};let cancelled=null;
+ const code=fs.readFileSync('chrome-extension/docsync-sources/runner.js','utf8').split('(async()=>{')[0];
+ const context=vm.createContext({document:{querySelector:()=>({})},location:{hash:'#run'},URL,Date,setTimeout,
+  chrome:{storage:{session:{get:async()=>({})}},downloads:{onDeterminingFilename:events,cancel:async id=>{cancelled=id;}}}});
+ vm.runInContext(code,context);
+ const name='bien_ban_doi_soat_S12734516_TA_1793555058_897.xlsx';
+ context.name=name;context.item={id:12,startTime:new Date().toISOString(),filename:name,referrer:'https://khachhang.giaohangtietkiem.vn/'};context.suggest=()=>{};
+ vm.runInContext("job={backfill_id:'task'};eimNames=new Set([name]);pendingDownload={started:0,referrer:'https://khachhang.giaohangtietkiem.vn/web/dong-tien/lich-su-doi-soat',pattern:/^bien_ban_/,id:null};determineFilename(item,suggest);",context);
+ assert.equal(cancelled,12);const result=await vm.runInContext('waitDownload(pendingDownload)',context);assert.equal(result.eimSkipped,name);
+});
+test('GHTK undefined export stops immediately instead of waiting or accepting a receipt',async()=>{
+ const vm=require('node:vm');
+ const code=fs.readFileSync('chrome-extension/docsync-sources/runner.js','utf8').split('(async()=>{')[0];
+ const context=vm.createContext({document:{querySelector:()=>({})},location:{hash:'#run'},URL,Date,setTimeout,
+  chrome:{storage:{session:{get:async()=>({})}},tabs:{query:async()=>[{id:1,url:'https://khachhang.giaohangtietkiem.vn/web/dong-tien/lich-su-doi-soat'},{id:2,url:'https://cache.giaohangtietkiem.vn/undefined'}]},downloads:{onDeterminingFilename:{addListener(){}}}}});
+ vm.runInContext(code,context);
+ await assert.rejects(()=>vm.runInContext('waitDownload({id:null,tabs:new Set([1])})',context),/source_file/);
+});
 test('chat uses report-content year/date, skips unrelated attachments and validates shop',async()=>{
  const w=page(`<div class="messageList"><div id="content__1577098138597433344"><a href="https://cache.giaohangtietkiem.vn/d/abc123.xlsx">GHTK_bao_cao_van_hanh_va_dong_tien_30_11_S12734516.xlsx</a><p>GHTK gửi bạn Báo cáo vận hành và dòng tiền ngày 30/11/2026.</p></div><div id="content__1577098138597433345"><a href="https://cache.giaohangtietkiem.vn/d/aaa123.xlsx">danh_sach_don_hang_can_thanh_toan.xlsx</a></div></div>`,args.url);
  const rows=await w.sourcePage('pickupScan',args);assert.equal(rows.length,1);assert.equal(rows[0].day,'2026-11-30');assert.equal(rows[0].key,'P:1577098138597433344');

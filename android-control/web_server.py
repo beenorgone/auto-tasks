@@ -6,6 +6,7 @@ import contextlib
 import hmac
 import json
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -15,16 +16,19 @@ import core
 import tempfile
 from pathlib import Path
 import productivity
+import phone_files
+from urllib.parse import quote
 import phone_settings
+import desktop_pip
 import web_launch
 from browser_bridge import BrowserBridge
 
 PORT = 17863
 ORIGIN = f'http://127.0.0.1:{PORT}'
-ASSETS = {'/': ('web/index.html', 'text/html'), '/android-control/': ('web/index.html', 'text/html'),
+ASSETS = {'/app-groups.js': ('web/app-groups.js', 'application/javascript'), '/': ('web/index.html', 'text/html'), '/android-control/': ('web/index.html', 'text/html'),
           '/icon-192.png': ('web/icon-192.png','image/png'), '/icon-512.png': ('web/icon-512.png','image/png'),
           '/manifest.webmanifest': ('web/manifest.webmanifest','application/manifest+json'), '/app.js': ('web/app.js', 'application/javascript'),
-          '/style.css': ('web/style.css', 'text/css'), '/productivity.js': ('web/productivity.js', 'application/javascript'), '/icon.svg': ('icon.svg', 'image/svg+xml')}
+          '/style.css': ('web/style.css', 'text/css'), '/pip.js': ('web/pip.js','application/javascript'), '/pip.css': ('web/pip.css','text/css'), '/productivity.js': ('web/productivity.js', 'application/javascript'), '/icon.svg': ('icon.svg', 'image/svg+xml')}
 
 
 class Dashboard:
@@ -34,6 +38,7 @@ class Dashboard:
         self.stream = None
         self.ws = None
         self.native = {}
+        self.audio = {}
         self.lock = asyncio.Lock()
         self.pause = None
         self.pause_started = 0
@@ -41,6 +46,7 @@ class Dashboard:
         self.events = deque()
         self.settings_cache = {}
         self.settings_read_lock = asyncio.Lock()
+        self.file_deletions = {}
 
     @web.middleware
     async def security(self, request, handler):
@@ -62,7 +68,7 @@ class Dashboard:
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['Content-Security-Policy'] = ("default-src 'self'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self' ws://127.0.0.1:17863; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            "media-src 'self' blob:; connect-src 'self' ws://127.0.0.1:17863; img-src 'self' data: blob:; frame-src blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         return response
 
     async def asset(self, request):
@@ -100,14 +106,21 @@ class Dashboard:
             if proc.poll() is not None:
                 lease.close(); del self.native[serial]
             else: native.append(serial)
-        return web.json_response({'devices': found, 'native': native,
+        for serial,proc in list(self.audio.items()):
+            if proc.poll() is not None or serial not in ready: await self.stop_audio(serial)
+        return web.json_response({'devices': found, 'native': native, 'audio':list(self.audio),
                                   'stream': self.stream.serial if self.stream else None,
                                   'paused': self.pause, 'disconnected': self.pause_seen_disconnect if self.pause else False})
 
     async def stop_stream(self):
         stream, self.stream = self.stream, None
         if self.ws and not self.ws.closed: await self.ws.close()
-        if stream: await stream.close()
+        if stream:
+            await self.stop_audio(stream.serial)
+            await stream.close()
+
+    async def pip_desktop(self, request):
+        return web.json_response(await asyncio.to_thread(desktop_pip.status))
 
     async def quick_settings(self, request):
         serial=await asyncio.to_thread(core.select,request.query.get('serial'))
@@ -119,6 +132,14 @@ class Dashboard:
             state=await asyncio.to_thread(phone_settings.read,serial)
             self.settings_cache[serial]=(time.monotonic(),state)
         return web.json_response({'settings':state})
+
+    async def stop_audio(self, serial):
+        proc=self.audio.pop(serial,None)
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try: await asyncio.to_thread(proc.wait,4)
+            except subprocess.TimeoutExpired:
+                proc.kill();await asyncio.to_thread(proc.wait)
 
     async def stop_native(self, serial):
         item = self.native.pop(serial, None)
@@ -142,6 +163,60 @@ class Dashboard:
             else:
                 result=await asyncio.to_thread(productivity.step,serial,body.get('step'),body.get('token'))
         return web.json_response(result)
+
+    async def phone_file(self, request):
+        body = await request.json()
+        if not isinstance(body, dict) or not body.get('serial'):
+            raise ValueError('Chọn điện thoại trước khi tải tệp.')
+        if self.lock.locked(): raise web.HTTPConflict(text='Đang xử lý thao tác trước đó.')
+        async with self.lock:
+            serial = await asyncio.to_thread(core.select, body['serial'])
+            if self.pause == serial: raise ValueError('Bật lại USB debugging trên điện thoại.')
+            operation = request.match_info['operation']
+            if operation == 'list':
+                result = await asyncio.to_thread(phone_files.listing, serial, body.get('path'), body.get('offset', 0))
+                return web.json_response(result)
+            if operation == 'delete-prepare':
+                expected = await asyncio.to_thread(phone_files.deletion_snapshot, serial, body.get('path'))
+                now = time.monotonic()
+                self.file_deletions = {k:v for k,v in self.file_deletions.items() if now-v['created'] < 60}
+                if len(self.file_deletions) >= 50: raise ValueError('Quá nhiều yêu cầu xóa đang chờ.')
+                token = secrets.token_urlsafe(24)
+                self.file_deletions[token] = {'serial':serial, 'snapshot':expected, 'created':now}
+                return web.json_response({'token':token, 'path':expected['path'], 'directory':expected['directory']})
+            if operation == 'delete':
+                token = body.get('token')
+                if not isinstance(token, str) or body.get('confirm') is not True:
+                    raise ValueError('Cần xác nhận xóa tệp/thư mục.')
+                pending = self.file_deletions.pop(token, None)
+                if not pending or pending['serial'] != serial or pending['snapshot']['path'] != body.get('path') or time.monotonic()-pending['created'] >= 60:
+                    raise ValueError('Xác nhận xóa đã hết hạn hoặc không khớp thiết bị/tệp. Hãy thử lại.')
+                task = asyncio.create_task(asyncio.to_thread(phone_files.delete, serial, body['path'], pending['snapshot']))
+                try: result = await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    await task
+                    raise
+                return web.json_response(result)
+            with tempfile.TemporaryDirectory(prefix='android-control-export-') as temp:
+                path = Path(temp) / 'payload'
+                worker = phone_files.preview if operation == 'preview' else phone_files.export
+                args = (serial, body.get('path'), path) if operation == 'preview' else (serial, body.get('path'), path, operation == 'screenshot')
+                task = asyncio.create_task(asyncio.to_thread(worker, *args))
+                try: exported = await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    await task
+                    raise
+                name, size = exported[:2]
+                mime = exported[2] if operation == 'preview' else 'application/octet-stream'
+                response = web.StreamResponse(headers={
+                    'Content-Type': mime, 'Content-Length': str(size),
+                    'Content-Disposition': ("inline" if operation == "preview" else "attachment") + "; filename*=UTF-8''" + quote(name, safe=''),
+                    'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+                await response.prepare(request)
+                with path.open('rb') as source:
+                    while chunk := source.read(65536): await response.write(chunk)
+                await response.write_eof()
+                return response
 
     async def upload(self, request):
         if not request.query.get('serial'): raise ValueError('Chọn điện thoại trước khi chuyển tệp.')
@@ -202,10 +277,35 @@ class Dashboard:
         if self.lock.locked(): raise web.HTTPConflict(text='Đang xử lý thao tác trước đó.')
         async with self.lock:
             if self.pause == serial: raise ValueError('Đang tạm tắt USB debugging. Bật lại trực tiếp trên điện thoại.')
-            if action == 'open':
+            if action == 'audio':
+                enabled=body.get('enabled')
+                if type(enabled) is not bool: raise ValueError('Trạng thái âm thanh không hợp lệ.')
+                if not enabled:
+                    await self.stop_audio(serial)
+                    return web.json_response({'ok':True,'enabled':False})
+                if not self.stream or self.stream.serial!=serial:
+                    raise ValueError('Mở màn hình trong giao diện này trước khi bật âm thanh máy tính.')
+                proc=self.audio.get(serial)
+                if proc is None or proc.poll() is not None:
+                    await self.stop_audio(serial)
+                    env=os.environ.copy();env['ADB']=core.adb_binary()
+                    try:
+                        proc=subprocess.Popen(core.audio_command(serial),env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    except OSError as exc: raise core.ControlError('Không mở được âm thanh máy tính.') from exc
+                    self.audio[serial]=proc
+                    await asyncio.sleep(.35)
+                    if proc.poll() is not None:
+                        await self.stop_audio(serial)
+                        raise ValueError('Không truyền được âm thanh. Kiểm tra USB và quyền phát âm thanh của ứng dụng.')
+                return web.json_response({'ok':True,'enabled':True})
+            elif action == 'open':
                 app = body.get('app')
-                if app not in core.APPS: raise ValueError('Ứng dụng không nằm trong danh sách mở nhanh.')
-                await asyncio.to_thread(core.launch, serial, app)
+                if not isinstance(app, str) or (app not in core.APPS and not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+', app)):
+                    raise ValueError('Tên gói ứng dụng không hợp lệ.')
+                user = body.get('user', 0)
+                if user != 'dual' and (type(user) is not int or not 0 <= user <= 99999):
+                    raise ValueError('Android user ID không hợp lệ.')
+                await asyncio.to_thread(core.launch, serial, app, user)
             elif action == 'settings':
                 state=await asyncio.to_thread(phone_settings.apply,serial,body.get('changes'))
                 self.settings_cache[serial]=(time.monotonic(),state)
@@ -282,6 +382,7 @@ class Dashboard:
             for task in tasks:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception): await task
+            if self.stream is bridge: await self.stop_audio(serial)
             try: await bridge.close()
             finally:
                 if self.stream is bridge: self.stream = None
@@ -292,6 +393,7 @@ class Dashboard:
     async def shutdown(self, app):
         await self.stop_stream()
         for serial in list(self.native): await self.stop_native(serial)
+        for serial in list(self.audio): await self.stop_audio(serial)
 
 
 async def serve():
@@ -301,8 +403,10 @@ async def serve():
     app.router.add_get('/health', lambda _: web.json_response({'service': 'android-control-web', 'version': 1}))
     app.router.add_get('/api/status', dashboard.status)
     app.router.add_get('/api/settings', dashboard.quick_settings)
+    app.router.add_get('/api/pip-desktop', dashboard.pip_desktop)
     app.router.add_post('/api/window', dashboard.window)
     app.router.add_post('/api/productivity/{operation:snapshot|step}', dashboard.productivity_action)
+    app.router.add_post('/api/files/{operation:list|download|screenshot|preview|delete-prepare|delete}', dashboard.phone_file)
     app.router.add_post('/api/upload', dashboard.upload)
     app.router.add_post('/api/{action}', dashboard.action)
     app.router.add_get('/stream', dashboard.stream_socket)

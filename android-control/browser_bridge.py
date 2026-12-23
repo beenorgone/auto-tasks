@@ -13,7 +13,7 @@ def control_packet(message):
     if kind == 'key':
         keys = {'home': 3, 'back': 4, 'recents': 187, 'wake': 224, 'enter': 66, 'backspace': 67,
                 'left': 21, 'right': 22, 'up': 19, 'down': 20, 'tab': 61,
-                'delete':112, 'select_all':29, 'volume_up':24, 'volume_down':25}
+                'delete':112, 'select_all':29, 'volume_up':24, 'volume_down':25, 'media_play_pause':85}
         key = keys.get(message.get('key'))
         if key is None: raise ValueError('Phím không được hỗ trợ.')
         meta = 4096 if message.get('key') == 'select_all' else 0

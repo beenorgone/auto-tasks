@@ -30,6 +30,10 @@ DocSync nhận diện và sắp xếp tài liệu, hiển thị việc cần là
 
 - Thư mục chương trình: `/home/beenorgone/Documents/.auto-tasks`
 - Giao diện web: <http://127.0.0.1:8787>
+- **Automation Center** (từ 17/12/2026): ứng dụng này là trung tâm tự động hóa của máy. Tab
+  **Tự động hóa** (<http://127.0.0.1:8787/automation>) hiện mọi service/timer của tài khoản dưới dạng
+  Kanban, có nút chạy/dừng/khởi động lại kèm xác nhận. Nó thay Automation Dashboard cũ (cổng 8795, đã
+  gỡ). Mở bằng biểu tượng **Automation Center** trong Applications. Chi tiết: `automation-center/README.md`.
 - Thư mục tài liệu mặc định: `~/Documents/WIP & Reference` (dùng chung qua các năm).
 
 Máy Ubuntu cài mới dùng [bộ chạy DocSync cho Ubuntu](packaging/docsync-ubuntu/README.md).
@@ -173,6 +177,12 @@ Telegram Inbox tiếp tục quy trình lưu cục bộ.
 Mở [Workflows tự động](http://127.0.0.1:8787/workflows). Các cột **Đang bật**, **Đang tắt**
 và **Đề xuất** cho biết file đầu vào, tác vụ và bước tiếp theo. Công tắc **Phân loại chứng từ
 trên máy** điều khiển watcher. Lịch Documents Organizer định kỳ và cầu nối Telegram chạy riêng.
+
+Cuối trang, mục **Luồng tự động trên máy gắn với DocSync** liệt kê mọi service/timer và nguồn
+ngoài systemd đang nối với DocSync (đầu vào, xử lý, giao diện): cách kích hoạt, đầu vào, kết quả và
+trạng thái hiện tại. Mục này chỉ để xem; điều khiển trong tab **Tự động hóa**,
+nơi các thẻ liên quan có nhãn **DOCSYNC**. Danh mục nằm ở `docsync_automations.py`; thêm luồng mới
+thì cập nhật danh mục này.
 
 **GHTK · Đối soát lấy hàng** mặc định tắt. Lưu username WordPress và Application Password đã
 được duyệt `eim_pickup_cashflow` trong mục **Tài khoản gửi EIM**, sau đó bật luồng. DocSync
@@ -517,6 +527,54 @@ chia thành nhiều link. Nếu đọc ảnh lỗi, gửi lại `/ds MÃ wq` đ�
 ảnh đã thay nội dung cần một đề xuất mới. WordQuest vẫn giữ quyền riêng tư cũ,
 tiến độ và giỏ đã lưu nằm trên trình duyệt đang sử dụng.
 
+## Hàng chờ tải ERP · chỉ chứng từ IVAR
+
+Mở **Chờ tải ERP** tại `http://127.0.0.1:8787/erp-queue`.
+Watcher đọc tăng dần nhật ký `processed.db` mỗi 30 giây và chỉ xếp chứng từ mới kể từ khi bật phiên bản này;
+không tự nhập toàn bộ lịch sử. Nhận PDF/XML trong vùng kế toán `IVAR_DATA` và file mới đã ổn định ít nhất
+20 giây tại thư mục gốc của Downloads, Documents và WIP được cấu hình. Việc nhận trực tiếp không chờ bộ phân loại
+chuyển file; chứng từ hợp lệ được giữ bản sao kiểm hash tại `.docsync/erp-queue-files`, không di chuyển file gốc.
+Bộ phân loại hiện có vẫn có thể chuyển file gốc theo quy tắc kế toán sau đó. Điều kiện:
+
+- Hóa đơn đầu vào: cache đọc XML/PDF xác định IVAR là bên mua, không phải bên bán;
+  kiểm lại MST chính xác `0109555754` trong phần bên mua trên chính nội dung file.
+  Không nhận suy đoán từ tên file, thư mục hay cache cũ dựng từ lịch sử.
+- UNC: bản đọc UNC của ngân hàng xác định bên chuyển tiền là đúng tên pháp nhân IVAR
+  (`CONG TY TNHH TM VA DV IVAR VIET NAM` hoặc tên đầy đủ `CONG TY TNHH THUONG MAI VA DICH VU IVAR VIET NAM`).
+  UNC của cá nhân, chỉ có IVAR ở bên nhận hoặc trong nội dung chuyển khoản không đạt điều kiện.
+  File chưa có trong chỉ mục UNC được đọc trên bản sao đã kiểm hash, tối đa 30 giây/file.
+- Chứng từ không xác minh được bị loại khỏi hàng chờ. Luồng Telegram và file cá nhân không được nhập tự động.
+
+Chọn tối đa 30 file → **Gắn PO / trường** → tra PO và chọn trường thật mà tài khoản được phép sửa →
+**Duyệt đã chọn** → **Tải đã chọn lên ERP** → kiểm tra danh sách đích trong hộp xác nhận.
+Có thể gắn từng file vào PO/trường riêng rồi duyệt/tải chung. Xem nhanh PDF trong trình duyệt; XML hiển thị dạng văn bản.
+File được kiểm SHA-256 lại trước khi duyệt và trên chính bản sao gửi lên ERP.
+Chỉ tải sau thao tác xác nhận; watcher chỉ xếp hàng. Tải file không xác nhận thanh toán hay thay đổi giá trị PO.
+
+Nếu chưa có PO, **Tạo PO mới trên ERP** mở biểu mẫu PO chuẩn ở tab mới. Hoàn tất biểu mẫu,
+quay về tìm mã PO vừa tạo và gắn vào các file đã giữ trong hộp chọn. Chưa có API tạo PO từ DocSync trong luồng này.
+
+Lưu tài khoản trong **Tài khoản ERP**; dùng Application Password đã được Guard cho phép `erp_attach`.
+Dùng chung kho credential riêng tư của luồng gắn file, không đưa mật khẩu vào trình duyệt sau khi lưu.
+Phía ERP kiểm quyền bản ghi, trường, hạn mức và chống trùng như luồng tải từng file hiện có.
+
+Hàng chờ lưu trong `DOCSYNC_ROOT/.docsync/workflows.sqlite3`, chống trùng theo SHA-256.
+Giao diện hiển thị tối đa 300 file gần nhất. Nếu lỗi, xem cột **Cần kiểm tra**.
+Lượt mất phản hồi hoặc ứng dụng dừng giữa lúc tải không được tự gửi lại: bấm **Kiểm tra trên ERP** để đối chiếu
+hash trong đúng PO/trường; nếu đã có thì chuyển Đã tải, nếu sau ít nhất 5 phút vẫn chưa có thì cho phép duyệt lại.
+
+Nếu DocSync khởi động lại khi tab hàng chờ còn mở, giao diện tự làm mới token khi server từ chối
+vì phiên cũ, rồi gửi lại đúng một lần. Không tự gửi lại sau lỗi mạng hoặc lỗi tải không rõ kết quả.
+Liên kết xem file giữ token cũ sẽ mở lại hàng chờ và lấy liên kết mới cho đúng file.
+
+Khi trường nhận là **Hóa đơn** (`invoices`) của PO, DocSync yêu cầu ERP chạy cùng check
+`po_invoice` như ô tải hóa đơn trên form: bóc tách, đối chiếu và đề xuất Ngày hóa đơn.
+Tài khoản cần quyền `erp_attach_ai`; API ERP cần trả `ai_check=po_invoice` cho trường này.
+Thiếu quyền/hỗ trợ thì dừng trước khi tải, không bỏ qua bước đối chiếu. Gửi lại file/check dùng lại ghi chú.
+Sau tải, bấm **Mở PO · xem đề xuất** để xem kết quả và xác nhận hoặc bỏ qua; chỉ khi xác nhận trên ERP
+mới ghi ngày và lịch sử. File đã tải trước khi thêm tính năng này không tự phát sinh lượt AI; bấm **Đối chiếu hóa đơn**
+ở cột Đã tải để yêu cầu check cho file đó. ERP nhận ra file trùng và chỉ xếp/dùng lại ghi chú check.
+
 ## Vùng ERP ghi trên Drive · Drive là bản chính
 
 ERP (Storage Link) chép file PO/NCC thẳng lên Drive vào các thư mục gốc nhóm PO, liệt kê ở
@@ -535,6 +593,27 @@ ERP (Storage Link) chép file PO/NCC thẳng lên Drive vào các thư mục g�
   chỗ trên máy nhưng bản cũ còn nằm trên Drive) vào `_DocSync backup/erp-zones-<thời điểm>/` trên Drive; file chỉ có
   trên Drive sẽ về máy ở lần kéo đầu. Có file cùng tên khác nội dung thì dừng vùng đó để xử lý tay.
 - Đánh dấu vùng đã chuyển: `ivar-documents-organizer/erp-zones-migrated.json`.
+
+## Vùng ERP trên máy (tab "Vùng ERP trên máy")
+
+Vùng ERP (`erp-drive-zones.txt`) trên máy chỉ là bản kéo về từ Drive: lần đồng bộ sau dời mọi thứ chỉ có trên máy
+vào backup. Tab này quét các vùng (đọc danh sách + MD5 trên Drive, ~1 phút) và liệt kê mục chỉ có trên máy, gom theo
+thư mục cao nhất chưa có trên Drive:
+
+- **Thư mục mới / File mới** — chưa có trên Drive. **⬆️ Đẩy lên**: chép lên đúng chỗ đó trên Drive.
+- **Đã sửa trên máy** — cùng đường dẫn, khác dung lượng. Đẩy lên thì bản trên Drive được giữ ở `_DocSync backup/erp-push/`.
+- **Đã có trên Drive (chỗ khác) — nên xoá** — mọi file đã có cùng nội dung ở chỗ khác trong vùng (thường do thư mục
+  được đổi tên / dời trên Drive). Mở **Vị trí đã lưu trên Drive** để xem từng file trên máy, đường dẫn đầy đủ
+  và link trực tiếp đến mọi bản trùng nội dung trên Drive. **🗑 Xoá** dời vào `~/.local/share/docsync/erp-local-trash/<thời điểm>/`, không xoá hẳn.
+- **📂 Sắp xếp rồi đẩy**: chuyển mục vào thư mục khác trong thư mục của bản ghi (Contract, Invoice, customs dossier…
+  hoặc thư mục mới), đổi tên nếu cần, rồi đẩy lên. Không ghi đè mục cùng tên.
+
+Từ trình quản lý file: chuột phải → Scripts → **Đẩy lên Drive ERP** (`docsync_erp_push.py`, cài bằng `--install`).
+Đẩy xong, bấm **Lấy link Drive** trong hộp thoại để sao chép link thư mục vừa đẩy vào.
+
+Chuột phải → Scripts → **Lấy link Drive ERP**: sao chép link Drive của mục đang chọn (không chọn gì = thư mục đang mở).
+Mục trong `gDriveProjects` lấy link đúng mục đó trên Drive; mục ở nơi khác thì tự nhận PO / NCC và lấy link thư mục của bản ghi.
+Quyền xem giữ nguyên; bấm **Mở cho ai có link…** rồi xác nhận mới mở công khai, muốn tắt thì vào phần Chia sẻ trên Drive.
 
 ## Nạp sao kê cho Kế toán
 

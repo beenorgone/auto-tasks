@@ -143,6 +143,8 @@ def sync(root, intakes, state, config, call=remote):
             date = None
         if date is None or not source.exists() or not purchase.safe(source):
             continue
+        if not config.get('ask_purchase', True):
+            continue  # Owner turned questions off: unclear files stay where they are.
         digest = purchase.sha256(source)
         key = str(source)
         record = records.get(key)
@@ -255,7 +257,8 @@ def sync_topics(root, state, config, call=remote, wip=None):
             record['notified'] = True
             save(index, records)
     queued = []
-    for item in topics.candidates(root, wip, records):
+    # ask_topics=false: keep routing settled items automatically, never ask about the rest.
+    for item in (topics.candidates(root, wip, records) if config.get('ask_topics', True) else ()):
         if item['stage'] == 'ready':
             continue
         source, key = item['source'], item['relative']

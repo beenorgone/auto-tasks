@@ -12,6 +12,9 @@ if [ -d "${SCRIPT_DIR}/.venv-docsync/bin" ]; then
   PATH="${SCRIPT_DIR}/.venv-docsync/bin:$PATH"
   export PATH
 fi
+# XLS headers need xlrd, which lives in the DocSync environment.
+STATEMENT_PY="${SCRIPT_DIR}/.venv-docsync/bin/python"
+[ -x "$STATEMENT_PY" ] || STATEMENT_PY=python3
 WIP_ORGANIZER_PY="${WIP_ORGANIZER_PY:-${SCRIPT_DIR}/wip-organizer.py}"
 HOME_DIR=${HOME:-/home/beenorgone}
 workspace_config=$(python3 "${SCRIPT_DIR}/docsync_paths.py") || exit 1
@@ -2152,6 +2155,29 @@ route_and_apply_managed_file() {
   return 1
 }
 
+# Move a recognised statement into the accounting archive; never replace an existing file.
+file_bank_statement() {
+  source_path=$1
+  dest_dir=$2
+  dest_path="${dest_dir}/$(basename "$source_path")"
+  if [ "$PLAN_MANAGED_RULES" -eq 1 ]; then
+    info "PLAN bank-statement: $source_path -> $dest_path [period=$8]"
+    return 0
+  fi
+  if [ -e "$dest_path" ]; then
+    if [ "$(sha256_file "$dest_path")" = "$5" ]; then
+      info "Bank statement already exists unchanged; keeping source: $source_path"
+      return 0
+    fi
+    warn "Bank statement destination collision; keeping source for review: $source_path -> $dest_path"
+    return 0
+  fi
+  ensure_dir "$dest_dir"
+  run_cmd mv "$source_path" "$dest_path"
+  info "Routed bank statement by filename period -> $dest_path"
+  record_processed "$source_path" "$3" "$4" "$5" "$dest_path" "bank-statement" "$6" "$7" "" "" "" "filename-period=$8"
+}
+
 process_source_file() {
   source_path=$1
   tmp_root=$2
@@ -2203,9 +2229,21 @@ process_source_file() {
     esac
   fi
 
+  # Listed company/personal accounts go straight to their archive quarter. Must run before the
+  # Saokenhanh rule, which files every account into the company archive.
+  base_name=$(basename "$source_path")
+  statement_route=$("$STATEMENT_PY" "${SCRIPT_DIR}/docsync_statements.py" "$source_path" "$IVAR_DATA") || return 1
+  if [ -n "$statement_route" ]; then
+    # Output is "<folder> <YYYYMM>" separated by one tab.
+    statement_folder=$(printf '%s' "$statement_route" | cut -f1)
+    statement_period=$(printf '%s' "$statement_route" | cut -f2)
+    file_bank_statement "$source_path" "$statement_folder" "$file_mtime" "$file_size" "$sha" \
+      "$(printf '%s' "$statement_period" | cut -c1-4)" "$(printf '%s' "$statement_period" | cut -c5-6)" "$statement_period"
+    return 0
+  fi
+
   # Fast Saokenhanh exports encode the statement period in the filename.
   # File them by year in the explicitly requested bank statement archive.
-  base_name=$(basename "$source_path")
   if printf '%s' "$base_name" | grep -Eqi '^saokenhanh-[0-9]{2}\.[0-9]{2}\.20[0-9]{2}-[0-9]{2}\.[0-9]{2}\.20[0-9]{2}-'; then
     period=$(printf '%s' "$base_name" | sed -E 's/^[^-]*-([0-9]{2}\.[0-9]{2}\.(20[0-9]{2}))-[0-9]{2}\.[0-9]{2}\.20[0-9]{2}-.*/\1/')
     period_year=${period##*.}
@@ -2214,23 +2252,7 @@ process_source_file() {
     valid_period=$(date -d "${period_year}-${period_month}-${period_day}" '+%Y-%m-%d' 2>/dev/null || true)
     if [ -n "$valid_period" ] && [ "$valid_period" = "${period_year}-${period_month}-${period_day}" ]; then
       dest_dir="${IVAR_DATA}/${BANK_ARCHIVE_REL}/${period_year}"
-      dest_path="${dest_dir}/${base_name}"
-      if [ "$PLAN_MANAGED_RULES" -eq 1 ]; then
-        info "PLAN bank-statement: $source_path -> $dest_path [period=$period]"
-        return 0
-      fi
-      if [ -e "$dest_path" ]; then
-        if [ "$(sha256_file "$dest_path")" = "$sha" ]; then
-          info "Bank statement already exists unchanged; keeping source: $source_path"
-          return 0
-        fi
-        warn "Bank statement destination collision; keeping source for review: $source_path -> $dest_path"
-        return 0
-      fi
-      ensure_dir "$dest_dir"
-      run_cmd mv "$source_path" "$dest_path"
-      info "Routed Saokenhanh statement by filename period -> $dest_path"
-      record_processed "$source_path" "$file_mtime" "$file_size" "$sha" "$dest_path" "bank-statement" "$period_year" "$period_month" "" "" "" "filename-period=$period"
+      file_bank_statement "$source_path" "$dest_dir" "$file_mtime" "$file_size" "$sha" "$period_year" "$period_month" "$period"
       return 0
     fi
     warn "Invalid Saokenhanh statement period; keeping for review: $source_path"
@@ -2801,7 +2823,7 @@ run_erp_pull() {
     [ -n "$zone" ] || continue
     if (
       cd "$HOME_DIR" &&
-      rclone sync "beenorgone-gDrive:${zone}" "Documents/Drives/gDriveProjects/${zone}" \
+      rclone sync "${DOCSYNC_RCLONE_REMOTE}${zone}" "${DOCSYNC_GDRIVE_LOCAL}/${zone}" \
         --drive-skip-gdocs \
         --skip-links \
         --backup-dir "${ERP_PULL_BACKUP}/${stamp}/${zone}" \
@@ -2820,6 +2842,10 @@ run_rup_prj() {
     info "Skipping rclone project sync because --no-sync was provided."
     return 0
   fi
+  if [ -z "$DOCSYNC_RCLONE_REMOTE" ]; then
+    info "Skipping rclone project sync because no Drive remote is configured."
+    return 0
+  fi
 
   erp_zone_list=$(mktemp)
   erp_filter=$(mktemp)
@@ -2833,7 +2859,7 @@ run_rup_prj() {
   done <"$erp_zone_list" >"$erp_filter"
 
   if [ "$DRY_RUN" -eq 1 ]; then
-    info "DRY-RUN (cd ${HOME_DIR} && rclone copy Documents/Drives/gDriveProjects/ beenorgone-gDrive: --drive-import-formats xlsx,docx,pptx,odt,ods,odp --drive-skip-gdocs --drive-auth-owner-only=true --filter-from=.rclone-filters-gprj --filter-from=<ERP zones> --skip-links --stats=30s --stats-one-line --log-level ERROR)"
+    info "DRY-RUN (cd ${HOME_DIR} && rclone copy ${DOCSYNC_GDRIVE_LOCAL}/ ${DOCSYNC_RCLONE_REMOTE} --drive-import-formats xlsx,docx,pptx,odt,ods,odp --drive-skip-gdocs --drive-auth-owner-only=true --filter-from=.rclone-filters-gprj --filter-from=<ERP zones> --skip-links --stats=30s --stats-one-line --log-level ERROR)"
     while IFS= read -r zone; do
       [ -z "$zone" ] || info "DRY-RUN pull ERP Drive zone (Drive → machine, replaced files kept in ${ERP_PULL_BACKUP}): ${zone}"
     done <"$erp_zone_list"
@@ -2855,7 +2881,7 @@ run_rup_prj() {
 
   if (
     cd "$HOME_DIR" &&
-    rclone copy Documents/Drives/gDriveProjects/ beenorgone-gDrive: \
+    rclone copy "${DOCSYNC_GDRIVE_LOCAL}/" "$DOCSYNC_RCLONE_REMOTE" \
       --drive-import-formats xlsx,docx,pptx,odt,ods,odp \
       --drive-skip-gdocs \
       --drive-auth-owner-only=true \

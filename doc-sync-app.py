@@ -27,9 +27,13 @@ import docsync_telegram_inbox as telegram_inbox
 import docsync_sources as sources
 from docsync_layout import TOPICS, system_file_routes
 from docsync_paths import save_workspace_paths, settings_payload, state_directory, work_root, workspace_paths
+import docsync_erp_queue as erp_queue
+import docsync_erp_local as erp_local
 import docsync_daily as daily
 import docsync_workflows as workflows
 import docsync_bank_statements as bank_statements
+import docsync_automations as automations
+import automation_center
 from docsync_history import decide as decide_history_file, render_today
 import sqlite3
 
@@ -42,11 +46,13 @@ LOCAL_HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
 MAX_LOG_LINES = 400
 DAY_ACTIONS = {f"/api/day/{action}": action for action in ("credential", "types", "targets", "record", "attach")}
-TABS = (("/", "Tổng quan"), ("/day", "File & lịch sử"),
+TABS = (("/automation", "Tự động hóa"), ("/", "Tổng quan DocSync"), ("/day", "File & lịch sử"),
         ("/bank-statements", "Sao kê ngân hàng"),
-        ("/telegram", "Telegram"), ("/sources", "Nguồn tải"), ("/workflows", "Workflows"), ("/settings", "Cài đặt"))
-APP_ASSETS = {"/assets/bank-statements.js": ("docsync-bank-statements.js", "text/javascript"),
-              "/assets/telegram.js": ("docsync-telegram-inbox.js", "text/javascript"),
+        ("/erp-queue", "Chờ tải ERP"), ("/erp-local", "Vùng ERP trên máy"), ("/telegram", "Telegram"), ("/sources", "Nguồn tải"), ("/workflows", "Workflows"), ("/settings", "Cài đặt"))
+APP_ASSETS = {"/assets/automation.js": ("automation-center.js", "text/javascript"),
+              "/assets/bank-statements.js": ("docsync-bank-statements.js", "text/javascript"),
+              "/assets/automation.css": ("automation-center.css", "text/css"),
+              "/assets/erp-queue.js": ("docsync-erp-queue.js", "text/javascript"),"/assets/telegram.js": ("docsync-telegram-inbox.js", "text/javascript"),
               "/assets/sources.js": ("docsync-sources.js", "text/javascript"),
               "/assets/sources.css": ("docsync-sources.css", "text/css"),
               "/assets/telegram.css": ("docsync-telegram-inbox.css", "text/css"),
@@ -54,8 +60,9 @@ APP_ASSETS = {"/assets/bank-statements.js": ("docsync-bank-statements.js", "text
               "/assets/day.js": ("docsync-day.js", "text/javascript"),
               "/assets/history.js": ("docsync-history.js", "text/javascript"),
               "/assets/settings.js": ("docsync-settings.js", "text/javascript"),
-              "/assets/file-actions.js": ("docsync-file-actions.js", "text/javascript")}
-TAB_TEMPLATES = {"/bank-statements": "docsync-bank-statements.html", "/sources": "docsync-sources.html", "/telegram": "docsync-telegram-inbox.html", "/workflows": "docsync-workflows.html", "/day": "docsync-day.html", "/settings": "docsync-settings.html"}
+              "/assets/file-actions.js": ("docsync-file-actions.js", "text/javascript"),
+              "/assets/erp-local.js": ("docsync-erp-local.js", "text/javascript")}
+TAB_TEMPLATES = {"/bank-statements": "docsync-bank-statements.html", "/automation": "automation-center.html", "/erp-queue": "docsync-erp-queue.html", "/erp-local": "docsync-erp-local.html","/sources": "docsync-sources.html", "/telegram": "docsync-telegram-inbox.html", "/workflows": "docsync-workflows.html", "/day": "docsync-day.html", "/settings": "docsync-settings.html"}
 HISTORY_COMMANDS = {"xem trước": "preview", "phân loại": "apply",
                     "docsync preview": "preview", "docsync apply": "apply"}
 
@@ -201,14 +208,14 @@ APP_STATE = RunState()
 
 def add_app_tabs(document: bytes, current: str, language: str = "vi") -> bytes:
     links = []
-    english = ("Overview", "Files & history", "Bank statements", "Telegram", "Sources", "Workflows", "Settings")
+    english = ("Automation", "DocSync overview", "Files & history", "Bank statements", "ERP queue", "ERP zones on this machine", "Telegram", "Sources", "Workflows", "Settings")
     for (url, label), translated in zip(TABS, english):
         active = ' aria-current="page"' if url == current else ''
         href = '/?lang=en' if url == '/' and language == 'en' else url
         links.append(f'<a href="{href}"{active}>{translated if language == "en" else label}</a>')
-    tab_label = "DocSync tabs" if language == "en" else "Các tab DocSync"
+    tab_label = "Automation Center tabs" if language == "en" else "Các tab Automation Center"
     header = ('<link rel="stylesheet" href="/assets/app.css">'
-              '<div class="ds-shell"><div class="ds-shell-inner"><a class="ds-brand" href="/">DocSync</a>'
+              '<div class="ds-shell"><div class="ds-shell-inner"><a class="ds-brand" href="/automation">Automation Center</a>'
               f'<nav class="ds-tabs" aria-label="{tab_label}">' + ''.join(links) + '</nav></div></div>')
     before, main, after = document.partition(b"<main>")
     if not main:
@@ -375,6 +382,19 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == '/api/bank-statements':
             self.bank_statements_reply()
             return
+        if path == '/api/session':
+            # A custom request header prevents cross-origin pages from reading a new token.
+            if self.headers.get('X-DocSync-Session') != 'renew':
+                self.send_json(HTTPStatus.FORBIDDEN, {'message': 'Local session header required.'})
+                return
+            self.send_json(HTTPStatus.OK, {'token': APP_STATE.csrf_token})
+            return
+        if path == '/api/erp-local':
+            self.erp_local_reply()
+            return
+        if path in ('/api/erp-queue', '/api/erp-queue/preview'):
+            self.erp_queue_reply(query=query, preview=path.endswith('/preview'))
+            return
         if path == "/":
             language = "en" if query == "lang=en" else "vi"
             body = page(APP_STATE.csrf_token, language).encode("utf-8")
@@ -428,6 +448,15 @@ class AppHandler(BaseHTTPRequestHandler):
         if self.path == "/api/workflows":
             self.workflow_reply()
             return
+        if self.path == "/api/automations":
+            self.send_json(HTTPStatus.OK, automations.snapshot())
+            return
+        if self.path == "/api/automation":
+            try:
+                self.send_json(HTTPStatus.OK, automation_center.snapshot())
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+                self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)[:400]})
+            return
         if path in ("/kanban", "/history"):
             self.send_response(HTTPStatus.SEE_OTHER)
             self.send_header("Location", "/day" + ("?" + query if query else ""))
@@ -455,21 +484,33 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         self.send_json(HTTPStatus.NOT_FOUND, {"message": "Not found."})
 
+    def automation_reply(self, payload: dict[str, Any]) -> None:
+        try:
+            automation_center.perform_action(payload.get("unit"), payload.get("action"))
+        except ValueError:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Yêu cầu không hợp lệ"})
+        except BlockingIOError:
+            self.send_json(HTTPStatus.CONFLICT, {"error": "Đang cập nhật, hãy thử lại"})
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)[:400]})
+        else:
+            self.send_json(HTTPStatus.ACCEPTED, {"message": "Đã gửi lệnh. Kiểm tra trạng thái sau vài giây."})
+
     def do_POST(self) -> None:
         if not self.local_request():
             return
         action = DAY_ACTIONS.get(self.path)
-        if action is None and self.path not in ("/api/bank-statements", "/api/sources", "/api/telegram/decision", "/api/run", "/api/settings", "/api/settings/rules", "/api/workflows",
-                                               "/api/workflows/credential", "/api/history/classify", "/api/files/actions"):
+        if action is None and self.path not in ("/api/bank-statements", "/api/automation/action", "/api/erp-queue", "/api/sources", "/api/telegram/decision", "/api/run", "/api/settings", "/api/settings/rules", "/api/workflows",
+                                               "/api/workflows/credential", "/api/history/classify", "/api/files/actions", "/api/erp-local"):
             self.send_json(HTTPStatus.NOT_FOUND, {"message": "Not found."})
             return
         if not secrets.compare_digest(self.headers.get("X-CSRF-Token", ""), APP_STATE.csrf_token):
-            self.send_json(HTTPStatus.FORBIDDEN, {"message": "Invalid local request token."})
+            self.send_json(HTTPStatus.FORBIDDEN, {"message": "Phiên ứng dụng đã đổi. Cập nhật trang để tiếp tục.", "code": "local_token_expired"})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             limit = {"/api/sources": 1048576, "/api/settings/rules": 262144, "/api/settings": 32768,
-                     "/api/bank-statements": 16384, "/api/history/classify": 16384, "/api/files/actions": 131072}.get(
+                     "/api/bank-statements": 16384, "/api/erp-queue": 16384, "/api/erp-local": 16384, "/api/history/classify": 16384, "/api/files/actions": 131072}.get(
                 self.path, 16384 if action else 2048)
             if not 2 <= length <= limit:
                 raise ValueError
@@ -478,6 +519,15 @@ class AppHandler(BaseHTTPRequestHandler):
                 raise ValueError
             if self.path == '/api/bank-statements':
                 self.bank_statements_reply(payload)
+                return
+            if self.path == "/api/automation/action":
+                self.automation_reply(payload)
+                return
+            if self.path == "/api/erp-queue":
+                self.erp_queue_reply(payload)
+                return
+            if self.path == "/api/erp-local":
+                self.erp_local_reply(payload)
                 return
             if self.path == "/api/sources":
                 self.sources_reply(payload)
@@ -529,6 +579,47 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.BAD_REQUEST, {'message': str(error)[:700]})
         except (OSError, sqlite3.Error):
             self.send_json(HTTPStatus.BAD_REQUEST, {'message': 'Không lưu/đọc được nguồn sao kê. Kiểm thư mục và cơ sở dữ liệu cục bộ.'})
+
+    def erp_queue_reply(self, payload=None, *, query='', preview=False):
+        try:
+            if preview:
+                params = parse_qs(query, max_num_fields=2)
+                if not secrets.compare_digest(params.get('token', [''])[0], APP_STATE.csrf_token):
+                    sha = params.get('sha256', [''])[0]
+                    # Old tabs retain the previous process token; reopen the queue to renew it.
+                    if params.get('token', [''])[0] and isinstance(sha, str) and len(sha) == 64 and all(c in '0123456789abcdef' for c in sha):
+                        self.send_response(HTTPStatus.SEE_OTHER)
+                        self.send_header('Location', '/erp-queue?preview=' + sha)
+                        self.send_header('Cache-Control', 'no-store')
+                        self.send_header('Content-Length', '0')
+                        self.end_headers()
+                    else:
+                        self.send_json(HTTPStatus.FORBIDDEN, {'message': 'Mở lại file từ hàng chờ ERP.'})
+                    return
+                row = erp_queue.get_row(APP_STATE.year_root, params.get('sha256', [''])[0])
+                with erp_queue.source_file(row, root=APP_STATE.year_root) as stream:
+                    data = stream.read(25 * 1024 * 1024 + 1)
+                if len(data) > 25 * 1024 * 1024:
+                    raise ValueError('File quá lớn để xem nhanh (25 MB).')
+                mime = 'application/pdf' if row['path'].lower().endswith('.pdf') else 'text/plain; charset=utf-8'
+                self.send_document(HTTPStatus.OK, data, mime)
+                return
+            result = erp_queue.snapshot(APP_STATE.year_root) if payload is None else erp_queue.act(APP_STATE.year_root, APP_STATE.file_key, payload)
+            self.send_json(HTTPStatus.OK, result)
+        except (ValueError, workflows.intake.IntakeError) as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {'message': str(error)})
+        except (OSError, sqlite3.Error):
+            self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {'message': 'Không đọc được hàng chờ ERP hoặc file công ty.'})
+
+    def erp_local_reply(self, payload=None) -> None:
+        """Vùng ERP trên máy: mục chỉ có trên máy → đẩy lên / xoá (thùng rác DocSync) / sắp xếp rồi đẩy."""
+        try:
+            result = erp_local.snapshot() if payload is None else erp_local.act(payload)
+            self.send_json(HTTPStatus.OK, result)
+        except ValueError as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {'message': str(error)})
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {'message': f'Không xử lý được trên máy / Drive: {error}'})
 
     def sources_reply(self, payload=None) -> None:
         try:

@@ -17,7 +17,7 @@ class AccountingDuplicateTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
-        for dependency in ('docsync_layout.py', 'docsync_paths.py'):
+        for dependency in ('docsync_layout.py', 'docsync_paths.py', 'docsync_statements.py'):
             shutil.copy2(ROOT / dependency, self.home / dependency)
         self.year = self.home / 'Documents/WIP & Reference'
         self.year.mkdir(parents=True)

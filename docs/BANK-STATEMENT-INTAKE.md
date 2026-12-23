@@ -17,6 +17,13 @@ DocSync nhận trong chu kỳ kiểm cấu hình 30 giây (phụ thuộc vòng w
 **Dừng lượt yêu cầu**. Dừng có hiệu lực với các file chờ sau khi máy nhận lệnh. Lịch thường: quét đệ quy 15 phút,
 file ổn định 20 giây, tối đa 20 nguồn và 2.000 file/nguồn. Không dịch chuyển hoặc xóa bản gốc.
 
+Sao kê **ACB doanh nghiệp** (`51364767_SAOKE_TK_YYYYMM.xlsx`): để ở WIP, Documents hoặc Downloads, organizer chuyển vào
+`ngan hang/sao ke/<năm>/Q<quý>`, rồi luồng trên tự nạp vào tài khoản tiền có cùng Số TK nhận diện. Tài khoản cá nhân nhận hộ công ty
+(ACB, Techcombank, VietinBank) vào kho riêng `Accounting - Ke toan/Private/ngan hang/sao ke/<năm>/Q<quý>`; kho này không phải
+nguồn nạp ERP. Danh sách TK ở `docsync_statements.py` (`COMPANY_ACCOUNTS`, `PRIVATE_ACCOUNTS`); TK chưa khai và kỳ vắt hai quý
+theo quy tắc sao kê chung. ACB chốt kỳ theo
+ngày hiệu lực, nên giao dịch cuối tháng có thể nằm trong file tháng sau.
+
 Parser PHP desktop được sinh từ đúng source Finance, không có bản parser viết riêng:
 
 ```sh

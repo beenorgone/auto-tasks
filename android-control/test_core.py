@@ -29,6 +29,14 @@ class GuardTests(unittest.TestCase):
         self.assertTrue((core.DATA/'preferences.json').exists())
         self.assertFalse((core.DATA/('a'*32+'.json')).exists())
 
+    def test_audio_only_never_enables_video_control_microphone_or_recording(self):
+        with patch.object(core,'scrcpy_command',return_value=['/runtime/scrcpy']):
+            command=core.audio_command('USB123')
+        self.assertEqual(command[:3],['/runtime/scrcpy','--serial','USB123'])
+        for option in ('--no-video','--no-control','--no-window','--audio-source=output','--require-audio'):
+            self.assertIn(option,command)
+        self.assertFalse(any('mic' in value or 'record' in value for value in command))
+
     def test_usb_only_and_ambiguity(self):
         output = b'List of devices attached\nUSB123 device usb:1-2 model:Phone\n192.168.1.2:5555 device product:x\nUSB456 unauthorized usb:1-3\n'
         with patch.object(core, 'run', return_value=output):
@@ -83,6 +91,24 @@ class GuardTests(unittest.TestCase):
             core.shell('USB123', 'input', 'text', '$(touch /tmp/unsafe); hello')
             command = run.call_args.args[0][-1]
             self.assertIn("'$(touch /tmp/unsafe); hello'", command)
+
+    def test_launch_dual_profile_resolves_and_starts_same_user(self):
+        with patch.object(core, 'shell', side_effect=[b'Users:\n UserInfo{0:Owner:13}\n UserInfo{95:DUAL_APP:30}', b'com.zing.zalo/.MainActivity', b'Starting']) as shell:
+            core.launch('USB123', 'com.zing.zalo', 'dual')
+            self.assertIn('95', shell.call_args_list[1].args)
+            self.assertEqual(shell.call_args_list[2].args, ('USB123', 'am', 'start', '--user', '95', '-n', 'com.zing.zalo/.MainActivity'))
+
+    def test_dual_profile_missing_does_not_launch_owner(self):
+        with patch.object(core, 'shell', return_value=b'UserInfo{0:Owner:13}') as shell:
+            with self.assertRaisesRegex(core.ControlError, 'profile'):
+                core.launch('USB123', 'zalo', 'dual')
+            self.assertEqual(shell.call_count, 1)
+
+    def test_launch_rejects_invalid_profile_before_shell(self):
+        for user in (True, -1, '0;reboot', 100000):
+            with patch.object(core, 'shell') as shell:
+                with self.assertRaises(core.ControlError): core.launch('USB123', 'zalo', user)
+                shell.assert_not_called()
 
     def test_package_injection_refused(self):
         with patch.object(core, 'shell') as shell:

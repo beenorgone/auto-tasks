@@ -47,6 +47,17 @@ form button{justify-self:start;margin-top:4px}
 #activity strong{font-size:14px}
 #activity p{font-size:13px}
 @media(max-width:760px){main{padding:20px 14px 36px}.board,.lower{grid-template-columns:1fr}.flow{gap:5px}}
+.machine{margin-top:20px}
+.machine-head{display:flex;gap:12px;align-items:baseline;justify-content:space-between;flex-wrap:wrap}
+.machine-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:14px}
+.machine-groups h3{font-size:14px;margin:0 0 10px;color:var(--muted)}
+.flow-card dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;margin:10px 0 0;font-size:13px}
+.flow-card dt{color:var(--muted)}.flow-card dd{margin:0;overflow-wrap:anywhere}
+.flow-card code{font-size:12px}
+.state{font-size:12px;font-weight:700;border-radius:12px;padding:2px 9px;background:var(--tonal);color:#392460;white-space:nowrap}
+.state.running{background:#dcefe2;color:var(--good)}.state.attention{background:#fbe1dc;color:#a2241e}.state.stopped,.state.paused{background:#f3ead9;color:var(--warn)}
+.flow-title{display:flex;justify-content:space-between;gap:8px;align-items:start}
+@media(max-width:760px){.machine-groups{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -84,6 +95,15 @@ form button{justify-self:start;margin-top:4px}
       <ul id="activity"></ul>
     </section>
   </div>
+  <section class="panel machine" aria-labelledby="machine-heading">
+    <div class="machine-head">
+      <h2 id="machine-heading">Luồng tự động trên máy gắn với DocSync</h2>
+      <a href="/automation">Điều khiển trong tab Tự động hóa ›</a>
+    </div>
+    <p>Chỉ xem trạng thái. Bật, tắt hoặc chạy lại service/timer trong tab Tự động hóa; bật từng workflow gửi file ở bảng phía trên.</p>
+    <p id="machine-updated" class="tag"></p>
+    <div class="machine-groups" id="machine"></div>
+  </section>
 </main>
 <script>
 const token = __DOCSYNC_TOKEN__;
@@ -199,6 +219,47 @@ byId('credential').onsubmit = event => {
   save('/api/workflows/credential', {user:byId('user').value, password, site},
     site === 'theanmarket' ? 'Đã lưu tài khoản Theanmarket. Bạn có thể bật luồng đối soát Shopee.' : 'Đã lưu tài khoản. Bạn có thể bật luồng đối soát GHTK.');
 };
+const flowStates = {running:'Đang chạy', attention:'Cần xử lý', stopped:'Đang tắt', paused:'Tạm dừng', external:'Ngoài systemd'};
+const unitStates = {active:'đang bật', inactive:'nghỉ', failed:'lỗi', missing:'không tồn tại', unknown:'không rõ'};
+let lastMachine = '';
+async function refreshMachine() {
+  try {
+    const response = await fetch('/api/automations', {cache:'no-store'});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message);
+    byId('machine-updated').textContent = `Cập nhật ${new Date().toLocaleTimeString('vi-VN')} · tự làm mới mỗi 15 giây`;
+    const serialized = JSON.stringify(data);
+    if (serialized === lastMachine) return;
+    lastMachine = serialized;
+    const groups = {};
+    for (const flow of data.flows) (groups[flow.roleLabel] ||= []).push(flow);
+    byId('machine').replaceChildren(...Object.entries(groups).map(([role, flows]) => {
+      const column = node('div', '');
+      column.append(node('h3', role));
+      const cards = node('div', '', 'cards');
+      for (const flow of flows) {
+        const card = node('article', '', 'item flow-card');
+        const title = node('div', '', 'flow-title');
+        title.append(node('h3', flow.name), node('span', flowStates[flow.state] || flow.state, `state ${flow.state}`));
+        const list = node('dl', '');
+        const units = flow.unitStates.length
+          ? flow.unitStates.map(u => `${u.unit} (${unitStates[u.state] || u.state})`).join(', ')
+          : flow.external;
+        for (const [label, value] of [['Kích hoạt', flow.trigger], ['Đầu vào', flow.input], ['Kết quả', flow.output], ['Thành phần', units], ['Điều khiển', flow.control]]) {
+          list.append(node('dt', label), node('dd', value));
+        }
+        card.append(title, list);
+        cards.append(card);
+      }
+      column.append(cards);
+      return column;
+    }));
+  } catch (error) {
+    byId('machine-updated').textContent = 'Không đọc được trạng thái systemd trên máy.';
+  }
+}
+refreshMachine();
+setInterval(() => { if (!document.hidden) refreshMachine(); }, 15000);
 refresh(true);
 setInterval(refresh, 5000);
 </script>

@@ -71,6 +71,15 @@ class TopicTests(unittest.TestCase):
         self.assertEqual(2,len(self.sent))
         self.assertTrue(all((self.root/f'unknown-{i}.pdf').exists() for i in range(7)))
 
+    def test_questions_off_still_routes_automatically_but_sends_nothing(self):
+        self.config['ask_topics'] = False
+        self.file('Specs Organic FLOUR.pdf')
+        self.file('unknown-0.pdf')
+        self.sync()
+        self.assertTrue((self.root/'QC/Specs Organic FLOUR.pdf').exists())
+        self.assertEqual([], self.sent)
+        self.assertTrue((self.root/'unknown-0.pdf').exists())
+
     def test_approval_preserves_bundle_and_remaps_index(self):
         a=self.file('Unclear/note.txt'); self.file('Unclear/attachment.pdf')
         WIP.scan(self.root,['Unclear'],True)

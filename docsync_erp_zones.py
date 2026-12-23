@@ -21,9 +21,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from docsync_paths import state_directory
+from docsync_paths import DRIVE_OFF, drive_settings, state_directory
 
-REMOTE = 'beenorgone-gDrive:'
+_DRIVE = drive_settings()
+REMOTE = _DRIVE['DOCSYNC_RCLONE_REMOTE'] or DRIVE_OFF
 BACKUP_ROOT = '_DocSync backup'
 GLOB_CHARS = set('*?[]{}\\')
 NOT_MIGRATED = 3
@@ -183,7 +184,7 @@ def main(argv=None):
     sub.add_parser('zones')
     run = sub.add_parser('migrate')
     run.add_argument('--apply', action='store_true')
-    run.add_argument('--base', default=str(Path.home() / 'Documents/Drives/gDriveProjects'))
+    run.add_argument('--base', default=_DRIVE['DOCSYNC_GDRIVE_LOCAL'])
     args = parser.parse_args(argv)
     try:
         path = zones_file()

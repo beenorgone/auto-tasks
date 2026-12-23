@@ -29,7 +29,7 @@ Dữ liệu app và SQLite nằm trong hệ thống file Linux để tránh lỗ
 ## Ubuntu: thiết lập một lần
 
 1. Mở file `.deb` bằng trình cài phần mềm Ubuntu và chọn Install. Nếu trình cài desktop không xử lý gói cục bộ, quản trị viên dùng `sudo apt install ./DocSync-Kho-0.2.0-Ubuntu.deb`.
-2. Mở **DocSync Kho** từ menu ứng dụng. Lần đầu app tạo thư mục người dùng và bật dịch vụ DocSync/watcher theo phiên đăng nhập.
+2. Mở **DocSync Kho** từ menu ứng dụng. Lần đầu app hỏi các đường dẫn cần dùng (WIP, kho kế toán, thư mục quét, Downloads, Google Drive), sau đó bật dịch vụ DocSync/watcher theo phiên đăng nhập.
 3. Bấm phải biểu tượng ứng dụng → **Kết nối Chrome Profile**, rồi Load unpacked trong Chrome. Lặp lại cho từng profile.
 4. Thêm nguồn và thiết lập Workflows như trên. Hằng ngày mở app và làm việc trong Nguồn tải / File & lịch sử.
 

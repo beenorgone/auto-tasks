@@ -29,6 +29,8 @@ DEFAULT_URLS = {'ghtk_pickup': 'https://khachhang.giaohangtietkiem.vn/web/chat-o
                 'shopee_orders': 'https://banhang.shopee.vn/portal/sale/order'}
 MAX_BYTES = 32 * 1024 * 1024
 LEASE = 900
+EIM_URL = 'https://ivarvietnam.com/vanhanh/?eim_view=eim-carrier&eim_step=files'
+BACKFILL_PACING = {'page_seconds': 3, 'file_seconds': 20, 'batch_size': 10, 'batch_seconds': 180}
 
 
 class Conflict(ValueError):
@@ -98,6 +100,19 @@ def database(root):
             CREATE INDEX IF NOT EXISTS source_history ON source_runs(started DESC);
             CREATE INDEX IF NOT EXISTS source_hash ON source_files(source_id,sha256);
             CREATE INDEX IF NOT EXISTS source_recent_files ON source_files(saved_at DESC);
+            CREATE TABLE IF NOT EXISTS source_backfills (
+                id TEXT PRIMARY KEY, source_id TEXT NOT NULL, first_day TEXT NOT NULL,
+                last_day TEXT NOT NULL, run_id TEXT, completed INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(source_id, first_day, last_day));
+            CREATE TABLE IF NOT EXISTS source_eim_inventory (
+                run_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(run_id,name));
+            CREATE TABLE IF NOT EXISTS source_eim_skips (
+                source_id TEXT NOT NULL, remote_key TEXT NOT NULL, name TEXT NOT NULL,
+                run_id TEXT NOT NULL, PRIMARY KEY(source_id,remote_key));
+            CREATE TABLE IF NOT EXISTS source_backfill_months (
+                backfill_id TEXT NOT NULL, month TEXT NOT NULL, run_id TEXT NOT NULL,
+                completed_at REAL NOT NULL, PRIMARY KEY(backfill_id,month));
+            CREATE TABLE IF NOT EXISTS source_run_months (run_id TEXT PRIMARY KEY, month TEXT NOT NULL);
         ''')
         yield db
 
@@ -111,6 +126,7 @@ def snapshot(root):
     with database(root) as db:
         expire(db)
         return {'sources': [dict(r) for r in db.execute('SELECT * FROM sources ORDER BY archived, account, kind')],
+                'backfills': [{**dict(r), 'months': remaining_months(db, r)} for r in db.execute('SELECT * FROM source_backfills ORDER BY last_day DESC LIMIT 60')],
                 'runs': [dict(r) for r in db.execute('SELECT id,source_id,state,started,updated,saved,message FROM source_runs ORDER BY started DESC LIMIT 60')],
                 'files': [dict(r) for r in db.execute('SELECT * FROM source_files ORDER BY saved_at DESC LIMIT 60')],
                 'profiles': [dict(r) for r in db.execute('SELECT * FROM browser_profiles ORDER BY label')],
@@ -171,12 +187,54 @@ def start(root, p):
             raise ValueError('Không tìm thấy nguồn đang hoạt động.')
         if row['browser_id'] != p.get('browser_id'):
             raise Conflict('Mở DocSync trong Chrome Profile đã gắn với nguồn này.')
+        task = None
+        if p.get('backfill_id'):
+            task = db.execute('SELECT * FROM source_backfills WHERE id=? AND source_id=?',
+                              (identifier(p['backfill_id']), row['id'])).fetchone()
+            if not task or row['kind'] != 'ghtk_carrier' or task['completed']:
+                raise Conflict('Lượt bổ sung không tồn tại hoặc đã hoàn tất.')
         downloads = workspace_paths()['DOCSYNC_DOWNLOADS_SCAN']
         if not downloads or not Path(downloads).is_dir():
             raise ValueError('Cấu hình thư mục Downloads đang tồn tại trong Cài đặt trước.')
         rid, now = uuid4().hex, time.time()
         db.execute("INSERT INTO source_runs(id,source_id,state,started,updated) VALUES(?,?,'running',?,?)", (rid, row['id'], now, now))
-        return {'job': {**dict(row), 'source_id': row['id'], 'id': rid, 'today': today().isoformat()}}
+        job = {**dict(row), 'source_id': row['id'], 'id': rid, 'today': today().isoformat()}
+        if task:
+            db.execute('UPDATE source_backfills SET run_id=? WHERE id=?', (rid, task['id']))
+            job.update(backfill_id=task['id'], first_day=task['first_day'],
+                       today=min(today().isoformat(), task['last_day']),
+                       eim_url=EIM_URL, pacing=BACKFILL_PACING, months=remaining_months(db, task))
+        return {'job': job}
+
+
+def remaining_months(db, task):
+    """Return incomplete calendar months in order, bounded by the execution day."""
+    first, last = day(task['first_day']), min(today(), day(task['last_day']))
+    completed = {r[0] for r in db.execute('SELECT month FROM source_backfill_months WHERE backfill_id=?', (task['id'],))}
+    result = []
+    while first <= last:
+        month = first.strftime('%Y-%m')
+        if month not in completed:
+            result.append(month)
+        first = date(first.year + (first.month == 12), first.month % 12 + 1, 1)
+    return result
+
+
+def create_backfill(root, p):
+    """Queue one fixed-year Chrome backfill; creating it never starts a download."""
+    year = today().year
+    first, last = f'{year - 1}-12-01', f'{year}-12-31'
+    with database(root) as db:
+        db.execute('BEGIN IMMEDIATE')
+        source = db.execute("SELECT * FROM sources WHERE id=? AND kind='ghtk_carrier' AND archived=0",
+                            (p.get('source_id'),)).fetchone()
+        if not source:
+            raise ValueError('Chọn nguồn thanh toán GHTK đang hoạt động.')
+        db.execute('INSERT OR IGNORE INTO source_backfills(id,source_id,first_day,last_day) VALUES(?,?,?,?)',
+                   (uuid4().hex, source['id'], first, last))
+        row = db.execute('SELECT * FROM source_backfills WHERE source_id=? AND first_day=? AND last_day=?',
+                         (source['id'], first, last)).fetchone()
+        return {'backfill': dict(row)}
 
 
 def item(value, source):
@@ -272,44 +330,102 @@ def run_action(root, p):
         if not row or row['browser_id'] != p.get('browser_id'):
             raise Conflict('Lượt tải không thuộc Chrome Profile này.')
         run = dict(row)
+        task = db.execute('SELECT * FROM source_backfills WHERE run_id=?', (rid,)).fetchone()
+        if task:
+            run['first_day'] = task['first_day']
         if run['state'] != 'running':
             if run['state'] == 'saved' and action == 'done':
                 return {'state': 'saved'}
             raise Conflict('Lượt tải đã kết thúc/gián đoạn. File đã nhận vẫn giữ trong log.')
         if action == 'heartbeat':
-            db.execute('UPDATE source_runs SET updated=? WHERE id=?', (time.time(), rid))
+            stage = text(p.get('stage', run['message']), 500)
+            db.execute('UPDATE source_runs SET updated=?,message=? WHERE id=?', (time.time(), stage, rid))
             return {'state': 'running'}
+        if action == 'eim_inventory':
+            if not task or run['manifest'] is not None:
+                raise Conflict('Chỉ đọc danh sách EIM trước khi chốt lượt bổ sung.')
+            names = p.get('names')
+            if not isinstance(names, list) or len(names) > 20000 or p.get('complete') is not True:
+                raise ValueError('Cần đọc đủ các trang file EIM trước khi tải.')
+            names = [text(name, 240, True) for name in names]
+            db.execute('DELETE FROM source_eim_inventory WHERE run_id=?', (rid,))
+            db.executemany('INSERT OR IGNORE INTO source_eim_inventory VALUES(?,?)', ((rid, n) for n in names))
+            # Empty inventories also need an explicit, verified coverage marker.
+            db.execute('INSERT OR IGNORE INTO source_eim_inventory VALUES(?,?)', (rid, ''))
+            return {'count': len(set(names))}
         if action in ('failed', 'cancel'):
             code = p.get('reason')
             messages = {'login': 'Cần đăng nhập/OTP/CAPTCHA trên trình duyệt rồi chạy lại.',
                         'account': 'Sai tài khoản/shop. Kiểm tra Chrome Profile trước khi chạy lại.',
                         'coverage': 'Chưa đọc đủ lịch sử trong phạm vi. Chưa đánh dấu những file chưa tải.',
                         'download': 'Tải/kiểm tra file chưa hoàn tất. Xem cửa sổ chạy và Chrome Downloads.',
+                        'rate_limit': 'Trang nguồn yêu cầu giảm truy cập/CAPTCHA. Đã dừng; bấm Tiếp tục sau khi kiểm tra Chrome.',
+                        'source_file': 'GHTK trả link xuất file /undefined. Đã dừng tại tháng đang xử lý; chưa nhận file, không tự thử lại.',
                         'cancel': 'Đã dừng. File đã nhận được giữ lại; lượt sau tiếp tục phần còn thiếu.'}
             detail = p.get('detail')
-            if code == 'download' and isinstance(detail, str) and detail not in ('download', ''):
-                messages['download'] += ' ' + ' '.join(detail.split())[:220]
+            if code in ('download', 'coverage') and isinstance(detail, str) and detail not in (code, ''):
+                messages[code] += ' ' + ' '.join(detail.split())[:220]
             state = 'cancelled' if action == 'cancel' else 'failed'
             db.execute('UPDATE source_runs SET state=?,message=?,updated=? WHERE id=?',
                        (state, messages.get(code, messages['download']), time.time(), rid))
             return {'state': state}
         if action == 'plan':
+            if task:
+                months = remaining_months(db, task)
+                if not months or p.get('month') != months[0]:
+                    raise Conflict('Cần xử lý lần lượt từng tháng còn thiếu.')
             if run['manifest'] is not None:
                 return {'items': json.loads(run['manifest'])}
             raw = p.get('items')
             if not isinstance(raw, list) or len(raw) > 2000:
                 raise ValueError('Tối đa 2.000 file trong một lần quét.')
             records = [item(v, run) for v in raw]
+            if task:
+                if not db.execute('SELECT 1 FROM source_eim_inventory WHERE run_id=?', (rid,)).fetchone():
+                    raise Conflict('Chưa kiểm tra đủ danh sách EIM.')
+                if any(r['day'] > task['last_day'] for r in records):
+                    raise ValueError('File nằm ngoài phạm vi lượt bổ sung.')
+                if any(r['day'][:7] != p['month'] for r in records):
+                    raise ValueError('Bộ lọc GHTK trả file ngoài tháng đang xử lý.')
             if len({r['key'] for r in records}) != len(records):
                 raise ValueError('Danh sách file có định danh trùng.')
             saved = {r[0] for r in db.execute('SELECT remote_key FROM source_files WHERE source_id=?', (run['source_id'],))}
+            if task:
+                saved.update(r[0] for r in db.execute('''SELECT s.remote_key FROM source_eim_skips s
+                    JOIN source_eim_inventory i ON i.name=s.name AND i.run_id=? WHERE s.source_id=?''',
+                    (rid, run['source_id'])))
             # Shopee is a mutable monthly snapshot; content hashing deduplicates after export.
-            records = sorted((r for r in records if r['key'] not in saved or run['kind'] == 'shopee_orders'), key=lambda r: (r['day'], r['key']))[:31]
+            records = sorted((r for r in records if r['key'] not in saved or run['kind'] == 'shopee_orders'), key=lambda r: (r['day'], r['key']))
+            if not task:
+                records = records[:31]
             db.execute('UPDATE source_runs SET manifest=?,updated=? WHERE id=?', (json.dumps(records), time.time(), rid))
+            if task:
+                db.execute('INSERT OR REPLACE INTO source_run_months VALUES(?,?)', (rid, p['month']))
             return {'items': records}
-        if run['manifest'] is None:
+        if run['manifest'] is None and not (task and action == 'done'):
             raise Conflict('Cần quét danh sách trước khi tải.')
-        manifest = json.loads(run['manifest'])
+        manifest = json.loads(run['manifest'] or '[]')
+        if action == 'month_done':
+            current = db.execute('SELECT month FROM source_run_months WHERE run_id=?', (rid,)).fetchone()
+            if not task or not current or current['month'] != p.get('month'):
+                raise Conflict('Tháng hoàn tất không khớp danh sách đang tải.')
+            received = {r[0] for r in db.execute('SELECT remote_key FROM source_files WHERE run_id=? UNION SELECT remote_key FROM source_eim_skips WHERE run_id=?', (rid, rid))}
+            if not {r['key'] for r in manifest}.issubset(received):
+                raise Conflict('Chưa nhận đủ file của tháng; chưa chuyển tháng tiếp theo.')
+            db.execute('INSERT OR IGNORE INTO source_backfill_months VALUES(?,?,?,?)', (task['id'], current['month'], rid, time.time()))
+            db.execute('UPDATE source_runs SET manifest=NULL,message=?,updated=? WHERE id=?',
+                       ('Đã xong tháng ' + current['month'], time.time(), rid))
+            return {'state': 'month_saved', 'months': remaining_months(db, task)}
+        if action == 'eim_skip':
+            record = next((r for r in manifest if r['key'] == p.get('key')), None)
+            name = text(p.get('name'), 240, True)
+            if (not task or not record or not PAYMENT_NAME.fullmatch(name)
+                    or not name.lower().startswith(f"bien_ban_doi_soat_{run['shop']}_".lower())
+                    or not db.execute('SELECT 1 FROM source_eim_inventory WHERE run_id=? AND name=?', (rid, name)).fetchone()):
+                raise Conflict('Chưa chứng minh tên file có trong danh sách EIM đã đọc.')
+            db.execute('INSERT OR REPLACE INTO source_eim_skips VALUES(?,?,?,?)', (run['source_id'], record['key'], name, rid))
+            db.execute('UPDATE source_runs SET updated=? WHERE id=?', (time.time(), rid))
+            return {'state': 'eim_skipped', 'name': name}
         if action == 'receipt':
             key = p.get('key')
             record = next((r for r in manifest if r['key'] == key), None)
@@ -334,11 +450,18 @@ def run_action(root, p):
             db.execute('UPDATE sources SET cursor=MAX(COALESCE(cursor,\'\'),?) WHERE id=?', (record['day'], run['source_id']))
             return {'state': 'duplicate' if duplicate else 'saved', 'name': name}
         if action == 'done':
+            if task and (remaining_months(db, task) or run['manifest'] is not None):
+                raise Conflict('Chưa xử lý hết từng tháng trong phạm vi lượt bổ sung.')
             received = {r[0] for r in db.execute('SELECT remote_key FROM source_files WHERE run_id=?', (rid,))}
+            skipped = {r[0] for r in db.execute('SELECT remote_key FROM source_eim_skips WHERE run_id=?', (rid,))}
+            received.update(skipped)
             expected = {r['key'] + ':' + rid if run['kind'] == 'shopee_orders' else r['key'] for r in manifest}
             if not expected.issubset(received):
                 raise Conflict('Chưa nhận đủ các file đã chốt. Mốc của file thiếu giữ nguyên.')
             message = ('Đã giao file cho DocSync.' if run['handoff'] == 'current' else 'Đã nhận file; đang giữ riêng theo nguồn, chưa gửi workflow.') if manifest else 'Không có file mới trong phạm vi đã quét.'
+            if task:
+                message += f' Lượt bổ sung hoàn tất; bỏ qua {len(skipped)} file trùng tên trên EIM.'
+                db.execute('UPDATE source_backfills SET completed=1 WHERE id=?', (task['id'],))
             db.execute("UPDATE source_runs SET state='saved',message=?,updated=? WHERE id=?", (message, time.time(), rid))
             return {'state': 'saved'}
         raise ValueError('Thao tác nguồn tải không hợp lệ.')
@@ -346,6 +469,8 @@ def run_action(root, p):
 
 def act(root, p):
     action = p.get('action')
+    if action == 'backfill_create':
+        return create_backfill(root, p)
     if action == 'profile':
         bid, label = identifier(p.get('browser_id')), text(p.get('label'), 100, True)
         with database(root) as db:

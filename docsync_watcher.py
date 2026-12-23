@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from docsync_paths import workspace_paths
 import docsync_workflows as workflows
+import docsync_erp_queue as erp_queue
 import docsync_bank_statements as bank_statements
 
 ROOT = Path(__file__).resolve().parent
@@ -56,7 +57,6 @@ def main():
         if any(rules[key][0] for key in workflows.AUTO_FLOWS):
             workflows.process_one(root)
         bank_statements.process_one(root)
-
     def current(paths):
         return {**snapshot(PURCHASE.intake_paths(paths=paths)),
                 **PURCHASE.snapshot(PURCHASE.purchase_root(paths=paths))}
@@ -64,7 +64,10 @@ def main():
     queue = Queue(current(previous_paths))
     uploads = ThreadPoolExecutor(max_workers=1, thread_name_prefix='docsync-intake')
     upload = None
+    queue_scans = ThreadPoolExecutor(max_workers=1, thread_name_prefix='docsync-company-queue')
+    queue_scan = None
     last_error = None
+    last_queue_scan = 0
     print('DocSync watcher ready: direct intake (GHTK, Shopee) + purchase dossiers; settle=20s; cooldown=60s', flush=True)
     while True:
         time.sleep(POLL_SECONDS)
@@ -76,6 +79,12 @@ def main():
                 queue = Queue(observed)
             root = Path(paths['DOCSYNC_ROOT'])
             rules = workflows.settings(root)
+            if queue_scan is not None and queue_scan.done():
+                completed_scan, queue_scan = queue_scan, None
+                completed_scan.result()
+            if queue_scan is None and time.monotonic() - last_queue_scan >= 30:
+                queue_scan = queue_scans.submit(erp_queue.scan, root)
+                last_queue_scan = time.monotonic()
             if queue.observe(observed, time.monotonic()) and rules[workflows.LOCAL][0]:
                 print('Stable intake change detected; running shared organizer', flush=True)
                 code = subprocess.call(['/bin/sh', str(ROOT / 'ivar-documents-organizer.sh'), '--apply-managed-rules', '--no-sync'],

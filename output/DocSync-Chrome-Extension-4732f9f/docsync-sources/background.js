@@ -5,7 +5,7 @@ function valid(job){const u=new URL(job.url);return /^[a-f0-9]{32}$/.test(job.id
 chrome.runtime.onMessage.addListener((m,sender,reply)=>{
  if(!local(sender.url)||!sender.tab?.id)return;
  (async()=>{const p=await profile();
-  if(m.method==='ping')return p;
+  if(m.method==='ping')return {...p,version:chrome.runtime.getManifest().version};
   if(m.method==='label'){if(typeof m.label!=='string'||!m.label.trim()||m.label.length>100)throw new Error('Nhập tên profile.');p.label=m.label.trim();await chrome.storage.local.set({profile:p});return p;}
   if(m.method==='stop'){await chrome.storage.session.set({['stop:'+m.run_id]:true});return {ok:true};}
   if(m.method==='start'){if(!valid(m.job)||m.job.browser_id!==p.id)throw new Error('Nguồn không thuộc profile này.');await chrome.storage.session.set({['job:'+m.job.id]:{job:m.job,owner:sender.tab.id,claimed:false}});await chrome.windows.create({url:chrome.runtime.getURL('runner.html')+'#'+m.job.id,type:'popup',width:620,height:520});return {ok:true};}

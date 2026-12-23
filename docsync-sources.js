@@ -8,6 +8,11 @@ async function api(payload){const r=await fetch('/api/sources',payload?{method:'
 function extension(method,args={}){return new Promise((resolve,reject)=>{const id=String(++serial);const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Chưa kết nối extension trong Chrome Profile này. Cài extension rồi tải lại trang.'));},5000);pending.set(id,{resolve,reject,timer});window.postMessage({channel:'docsync-sources',id,method,...args},location.origin);});}
 window.addEventListener('message',e=>{if(e.source!==window||e.origin!==location.origin||e.data?.channel!=='docsync-sources-reply')return;const p=pending.get(e.data.id);if(p){clearTimeout(p.timer);pending.delete(e.data.id);e.data.error?p.reject(new Error(e.data.error)):p.resolve(e.data.result);}if(e.data.refresh)refresh();});
 function button(text,fn,disabled=false){const b=el('button',text,'secondary');b.disabled=disabled;b.onclick=()=>work(fn);return b;}
+async function launch(source,backfill){
+ if(backfill&&profile?.version!=='0.2.5')throw new Error('Kiểm tra phiên EIM cần extension 0.2.5. Bấm Reload extension DocSync Sources trong chrome://extensions rồi tải lại trang này.');
+ const r=await api({action:'start',source_id:source.id,browser_id:profile.id,...(backfill?{backfill_id:backfill.id}:{})});
+ try{await extension('start',{job:r.job});}catch(e){await api({action:'failed',run_id:r.job.id,browser_id:profile.id});throw e;}
+}
 async function work(fn){if(busy)return;busy=true;try{await fn();await refresh();}catch(e){$('#notice').textContent=e.message;}finally{busy=false;}}
 function render(){
  const board=$('#board');board.replaceChildren();
@@ -20,10 +25,21 @@ function render(){
    if(s.notes)card.append(el('p',s.notes));
    card.append(el('p',state==='running'?'Giữ cửa sổ chạy mở. Có thể dừng sau file hiện tại.':s.browser_id!==profile?.id?'Mở DocSync trong profile đã gắn để tải.':latest?.message||'Bước tiếp theo: bấm Quét & tải.'));
    const actions=el('div',undefined,'actions');
-   if(!s.archived&&latest?.state!=='running')actions.append(button('Quét & tải',async()=>{const r=await api({action:'start',source_id:s.id,browser_id:profile.id});try{await extension('start',{job:r.job});}catch(e){await api({action:'failed',run_id:r.job.id,browser_id:profile.id});throw e;}},!profile||s.browser_id!==profile.id));
+   if(!s.archived&&latest?.state!=='running')actions.append(button('Quét & tải',()=>launch(s),!profile||s.browser_id!==profile.id));
+   if(!s.archived&&s.kind==='ghtk_carrier'&&!data.backfills?.some(t=>t.source_id===s.id&&t.last_day===data.today.slice(0,4)+'-12-31'))actions.append(button('Thêm lượt bổ sung năm nay + 12 năm trước',()=>api({action:'backfill_create',source_id:s.id})));
    if(latest?.state==='running')actions.append(button('Dừng lượt tải',async()=>{await extension('stop',{run_id:latest.id});await api({action:'cancel',run_id:latest.id,browser_id:profile.id,reason:'cancel'});},s.browser_id!==profile?.id));
    actions.append(button('Ghi chú',()=>edit(s)),button(s.archived?'Khôi phục':'Lưu trữ',()=>api({action:'archive',source_id:s.id,archived:!s.archived}),latest?.state==='running'));card.append(actions);column.append(card);
   }if(!count)column.append(el('p','Chưa có nguồn.','empty'));board.append(column);
+ }
+ const backfills=$('#backfill-board');backfills.replaceChildren();
+ for(const task of data.backfills||[]){
+  const s=data.sources.find(s=>s.id===task.source_id);if(!s)continue;
+  const run=data.runs.find(r=>r.id===task.run_id),running=run?.state==='running';
+  const card=el('article',undefined,'card');card.append(el('h3','GHTK · '+s.account+' · '+s.shop),el('p',task.first_day+' → '+task.last_day),el('p',task.completed?'Hoàn tất':running?'Đang tải · '+(run.message||'Chuẩn bị Chrome'):run?'Cần kiểm tra · '+run.message:'Chờ bắt đầu · dùng Chrome đã đăng nhập GHTK và EIM'));
+  if(task.months?.length)card.append(el('p','Tháng tiếp theo: '+task.months[0]+' · còn '+task.months.length+' tháng.'));
+  if(!task.completed&&!running)card.append(button(run?'Tiếp tục phần còn thiếu':'Bắt đầu',()=>launch(s,task),!profile||s.browser_id!==profile.id||!!s.archived||data.runs.some(r=>r.state==='running')));
+  if(running)card.append(button('Dừng',async()=>{await extension('stop',{run_id:run.id});await api({action:'cancel',run_id:run.id,browser_id:profile.id,reason:'cancel'});},s.browser_id!==profile?.id));
+  card.append(el('p','Giữ trang DocSync và cửa sổ tải mở. File mới dùng đích xử lý của nguồn đã chọn.'));backfills.append(card);
  }
  $('#history').replaceChildren(...data.runs.map(r=>{const s=data.sources.find(s=>s.id===r.source_id);return el('div',`${s?.account||''} · ${s?.shop||''} · ${data.kinds[s?.kind]||''} | ${new Date(r.started*1000).toLocaleString('vi-VN')} | ${labels[r.state]||r.state} · ${r.saved} file. ${r.message}`,'log');}));
  $('#files').replaceChildren(...data.files.map(f=>{const s=data.sources.find(s=>s.id===f.source_id);return el('div',`${s?.account||''} · ${s?.shop||''} | ${f.day} | ${f.name} | SHA-256 ${f.sha256.slice(0,12)}…`,'log');}));

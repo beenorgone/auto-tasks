@@ -125,3 +125,132 @@ $('file-send').addEventListener('click',()=>{
   xhr.ontimeout=()=>{$('file-status').textContent='Hết thời gian chờ. Kiểm tra tệp trên điện thoại trước khi thử lại.';};
   xhr.onloadend=()=>{fileBusy=false;$('file-send').disabled=!selectedFile;$('file-upload').disabled=false;};xhr.send(body);
 });
+
+// Shared-storage browser: read on demand, with no persisted phone file names.
+(() => {
+  let path='',chosen=null,serial='',busy=false,generation=0,nextOffset=null;
+  let previewURL=null,previewRequest=null,previewGeneration=0,pendingDelete=null,deleting=false;
+  const status=text=>$('phone-files-status').textContent=text;
+  function controls(){
+    for(const id of ['phone-files-read','phone-file-root','phone-screen-save','phone-files-next'])$(id).disabled=busy;
+    $('phone-files-up').disabled=busy||!path.includes('/');
+    $('phone-file-save').disabled=busy||!chosen||chosen.size>100*1024*1024;
+    $('phone-file-preview').disabled=busy||!chosen;
+    $('phone-files-list').querySelectorAll('button').forEach(button=>button.disabled=busy);
+  }
+  function clear(){closePreview();if(!deleting){pendingDelete=null;$('phone-delete-dialog').close();}generation++;nextOffset=null;$('phone-files-next').hidden=true;path='';chosen=null;serial='';$('phone-files-list').replaceChildren();$('phone-files-path').textContent='Chưa đọc thư mục.';controls();}
+  async function read(nextPath,offset=0){
+    if(busy||fileBusy)return;
+    const device=$('device').value;if(!device){status('Chọn điện thoại đã cấp quyền trước.');return;}
+    closePreview();busy=true;chosen=null;controls();const current=++generation;status('Đang đọc thư mục qua USB…');
+    try{
+      const result=await api('/api/files/list',{serial:device,path:nextPath,offset});
+      if(current!==generation||$('device').value!==device)return;
+      path=result.path;serial=device;nextOffset=result.next_offset;$('phone-files-next').hidden=nextOffset==null;$('phone-files-path').textContent=path;$('phone-files-list').replaceChildren();
+      for(const entry of result.entries){
+        const button=document.createElement('button');button.type='button';button.className='phone-file-entry';
+        button.textContent=(entry.directory?'📁 ':'📄 ')+entry.name+(entry.directory?'':` · ${(entry.size/1024/1024).toFixed(2)} MB`);
+        button.title=entry.name;
+        const row=document.createElement('div');row.className='phone-file-row';
+        if(!entry.directory)button.setAttribute('aria-pressed','false');
+        button.addEventListener('click',()=>{
+          if(entry.directory){read(entry.path);return;}
+          chosen=entry;for(const node of $('phone-files-list').querySelectorAll('[aria-pressed]'))node.setAttribute('aria-pressed',String(node===button));
+          status('Đã chọn '+entry.name+'. Chọn Xem trước hoặc Lưu.');controls();
+        });row.append(button);
+        if(!entry.directory){const view=document.createElement('button');view.textContent='Xem';view.title='Xem trước '+entry.name;view.setAttribute('aria-label','Xem trước '+entry.name);view.addEventListener('click',()=>preview(entry));row.append(view);}
+        const remove=document.createElement('button');remove.textContent='Xóa';remove.className='file-delete';remove.setAttribute('aria-label','Xóa '+entry.name);remove.addEventListener('click',()=>prepareDelete(entry));row.append(remove);$('phone-files-list').append(row);
+      }
+      status(result.truncated?'Đang hiển thị 200 mục. Bấm Trang tệp tiếp để xem thêm.':result.entries.length?'Chọn thư mục con hoặc tệp cần lưu.':'Thư mục trống.');
+    }catch(error){if(current===generation)status(error.message);}finally{busy=false;controls();}
+  }
+  async function save(screenshot=false){
+    if(busy||fileBusy)return;
+    const device=$('device').value;
+    if(!device){status('Chọn điện thoại đã cấp quyền trước.');return;}
+    if(!screenshot&&(!chosen||serial!==device)){clear();status('Thiết bị đã đổi. Đọc lại thư mục rồi chọn tệp.');return;}
+    busy=true;fileBusy=true;controls();status(screenshot?'Đang chụp màn hình qua USB…':'Đang lấy tệp từ điện thoại qua USB…');
+    const xhr=new XMLHttpRequest();xhr.open('POST','/api/files/'+(screenshot?'screenshot':'download'));xhr.setRequestHeader('Content-Type','application/json');xhr.responseType='blob';xhr.timeout=240000;
+    const fallback=screenshot?'Android-Control-screenshot.png':chosen.name;
+    xhr.onprogress=event=>status(event.lengthComputable?'Đang nhận tệp: '+Math.round(event.loaded/event.total*100)+'%…':'Đang nhận tệp…');
+    xhr.onload=async()=>{
+      if(xhr.status<200||xhr.status>=300){let message='Không tải được tệp.';try{const text=await xhr.response.text();try{message=JSON.parse(text).error||text;}catch{message=text;}}catch{}status(message);return;}
+      const blobURL=URL.createObjectURL(xhr.response),link=document.createElement('a');link.href=blobURL;link.download=fallback;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(blobURL),60000);
+      status('Đã gửi '+fallback+' tới trình tải xuống của Chrome. Xem tiến trình/vị trí lưu bằng Ctrl+J.');
+    };
+    xhr.onerror=()=>status('Mất kết nối. Kiểm tra USB rồi thử lại.');xhr.ontimeout=()=>status('Hết thời gian chờ. Kiểm tra USB rồi thử lại.');
+    xhr.onloadend=()=>{busy=false;fileBusy=false;controls();};xhr.send(JSON.stringify({serial:device,path:screenshot?undefined:chosen.path}));
+  }
+  function closePreview(){
+    previewGeneration++;previewRequest?.abort();previewRequest=null;
+    $('phone-preview-content').replaceChildren();
+    if(previewURL){URL.revokeObjectURL(previewURL);previewURL=null;}
+    if($('phone-preview-dialog').open)$('phone-preview-dialog').close();
+  }
+  async function preview(entry){
+    if(busy||fileBusy)return;
+    const device=$('device').value;
+    if(!device||serial!==device){clear();status('Đọc lại thư mục trên thiết bị hiện tại.');return;}
+    closePreview();const ticket=++previewGeneration;
+    busy=true;fileBusy=true;controls();
+    $('phone-preview-title').textContent=entry.name;$('phone-preview-path').textContent=entry.path;
+    $('phone-preview-state').textContent='Đang lấy nội dung qua USB…';$('phone-preview-dialog').showModal();
+    const controller=new AbortController();previewRequest=controller;const timeout=setTimeout(()=>controller.abort(),180000);
+    try{
+      const response=await fetch('/api/files/preview',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({serial:device,path:entry.path}),signal:controller.signal});
+      if(!response.ok){const text=await response.text();let message=text;try{message=JSON.parse(text).error||text;}catch{}throw new Error(message);}
+      const mime=response.headers.get('Content-Type')||'',blob=await response.blob();
+      if(ticket!==previewGeneration||device!==$('device').value)return;
+      const content=$('phone-preview-content');
+      if(mime.startsWith('text/plain')){const text=document.createElement('pre');text.textContent=await blob.text();if(ticket!==previewGeneration)return;content.append(text);}
+      else{
+        const tag=mime.startsWith('image/')?'img':mime==='application/pdf'?'iframe':mime.startsWith('video/')?'video':mime.startsWith('audio/')?'audio':null;
+        if(!tag)throw new Error('Định dạng này chưa hỗ trợ xem trước.');
+        previewURL=URL.createObjectURL(blob);const media=document.createElement(tag);media.src=previewURL;
+        if(tag==='img'){media.alt=entry.name;media.addEventListener('error',()=>{$('phone-preview-state').textContent='Chrome không đọc được ảnh này. Lưu về máy tính để mở.';});}
+        if(tag==='iframe')media.title='PDF: '+entry.name;
+        if(tag==='video'||tag==='audio'){media.controls=true;media.preload='metadata';media.addEventListener('error',()=>{$('phone-preview-state').textContent='Chrome không hỗ trợ codec này. Lưu về máy tính để mở.';});}
+        content.append(media);
+      }
+      $('phone-preview-state').textContent='Xem trước · '+(blob.size/1024/1024).toFixed(2)+' MB';
+    }catch(error){if(ticket===previewGeneration)$('phone-preview-state').textContent=error.name==='AbortError'?'Đã dừng xem trước hoặc hết thời gian chờ.':error.message;}
+    finally{clearTimeout(timeout);if(previewRequest===controller)previewRequest=null;busy=false;fileBusy=false;controls();}
+  }
+  async function prepareDelete(entry){
+    if(busy||fileBusy)return;
+    const device=$('device').value;
+    if(!device||serial!==device){clear();status('Đọc lại thư mục trước khi xóa.');return;}
+    busy=true;controls();status('Đang kiểm tra mục cần xóa…');
+    try{
+      const result=await api('/api/files/delete-prepare',{serial:device,path:entry.path});
+      if(device!==$('device').value)return;
+      pendingDelete={...result,serial:device};$('phone-delete-confirm').disabled=false;$('phone-delete-path').textContent=result.path;
+      $('phone-delete-warning').textContent=result.directory?'Thư mục và toàn bộ tệp/thư mục bên trong sẽ bị xóa vĩnh viễn khỏi điện thoại. Không thể hoàn tác.':'Tệp sẽ bị xóa vĩnh viễn khỏi điện thoại. Không thể hoàn tác.';
+      $('phone-delete-state').textContent='Kiểm tra đúng đường dẫn rồi xác nhận trong vòng 60 giây.';$('phone-delete-dialog').showModal();$('phone-delete-cancel').focus();
+    }catch(error){status(error.message);}finally{busy=false;controls();}
+  }
+  $('phone-delete-confirm').addEventListener('click',async()=>{
+    if(deleting||!pendingDelete)return;
+    const item=pendingDelete;
+    if(item.serial!==$('device').value){clear();status('Thiết bị đã đổi. Xác nhận lại mục cần xóa.');return;}
+    deleting=true;busy=true;fileBusy=true;controls();$('phone-delete-confirm').disabled=true;$('phone-delete-cancel').disabled=true;$('phone-delete-state').textContent='Đang xóa…';
+    let removed=false;
+    try{await api('/api/files/delete',{serial:item.serial,path:item.path,token:item.token,confirm:true});removed=true;pendingDelete=null;$('phone-delete-dialog').close();}
+    catch(error){pendingDelete=null;$('phone-delete-state').textContent=error.message+' Đóng hộp thoại, đọc lại và chọn Xóa để thử lại.';}
+    finally{deleting=false;busy=false;fileBusy=false;$('phone-delete-confirm').disabled=!pendingDelete;$('phone-delete-cancel').disabled=false;controls();}
+    if(removed){await read(path);status('Đã xóa '+item.path+'. Danh sách đã được đọc lại.');}
+  });
+  $('phone-delete-cancel').addEventListener('click',()=>{if(!deleting){pendingDelete=null;$('phone-delete-dialog').close();}});
+  $('phone-delete-dialog').addEventListener('cancel',event=>{if(deleting)event.preventDefault();else pendingDelete=null;});
+  $('phone-preview-close').addEventListener('click',closePreview);
+  $('phone-preview-dialog').addEventListener('cancel',()=>closePreview());
+  $('phone-file-preview').addEventListener('click',()=>{if(chosen)preview(chosen);});
+  window.addEventListener('pagehide',closePreview);
+  $('open-phone-files').addEventListener('click',async()=>{if(document.fullscreenElement)await document.exitFullscreen();document.body.classList.remove('tools-hidden');$('toggle-tools').setAttribute('aria-expanded','true');$('toggle-tools').textContent='Ẩn công cụ →';$('phone-files-panel').open=true;$('phone-files-panel').scrollIntoView({block:'nearest'});});
+  $('phone-files-next').addEventListener('click',()=>{if(nextOffset!=null)read(path,nextOffset);});
+  $('phone-files-read').addEventListener('click',()=>read($('phone-file-root').value));
+  $('phone-files-up').addEventListener('click',()=>read(path.split('/').slice(0,-1).join('/')));
+  $('phone-file-root').addEventListener('change',clear);
+  $('phone-file-save').addEventListener('click',()=>save());$('phone-screen-save').addEventListener('click',()=>save(true));
+  $('device').addEventListener('change',()=>{clear();status('Thiết bị đã đổi. Bấm Đọc thư mục để tiếp tục.');});
+})();

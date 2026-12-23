@@ -34,7 +34,7 @@ Cài phần Chrome trên máy khác bằng `/usr/bin/python3 install.py --web`. 
 
 Tự khởi động bộ theo dõi USB khi đăng nhập Ubuntu đã được cài. Đóng bảng điều khiển bằng X sẽ ẩn bảng, bộ theo dõi tiếp tục chạy; mở Android Control lần nữa để hiện lại. **Thoát hoàn toàn** dừng cả bộ theo dõi và các cửa sổ do ứng dụng mở. Đóng cửa sổ điện thoại không tự mở lại cho tới lần cắm USB tiếp theo hoặc bấm Mở màn hình.
 
-Thiết lập mặc định để giảm nhiệt: video tối đa 1280 px, 30 FPS, 4 Mbps, không truyền âm thanh. Có tùy chọn tắt màn hình vật lý trong lúc điều khiển; mặc định không bật. Ứng dụng không đổi sạc, hiệu năng, quyền app, lịch trình hay tối ưu pin của điện thoại.
+Thiết lập mặc định để giảm nhiệt: video tối đa 1280 px, 30 FPS, 4 Mbps, không truyền âm thanh trừ khi chủ động bật **Nghe trên máy tính**. Có tùy chọn tắt màn hình vật lý trong lúc điều khiển; mặc định không bật. Ứng dụng không đổi sạc, hiệu năng, quyền app, lịch trình hay tối ưu pin của điện thoại.
 
 ## Cài đặt nhanh từ máy tính
 
@@ -128,3 +128,46 @@ Giao thức xoay màn hình dùng [control message của scrcpy v5.1](https://gi
 ### Icon riêng của cửa sổ app
 
 Cửa sổ app dùng đường dẫn ổn định `/android-control/`, favicon PNG/SVG và định danh launcher riêng để dock/Alt+Tab nhận **Android Control**, giữ profile Chrome đang dùng. Installer đăng ký `StartupWMClass` cho X11 và desktop aliases tương ứng profile cho Wayland; không đổi cấu hình hay tạo profile Chrome mới. Cửa sổ đã mở bằng đường dẫn cũ cần đóng rồi mở lại để nhận định danh mới. Tham khảo [cách Chromium đặt định danh cửa sổ](https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/browser/shell_integration_linux.cc) và [tên desktop shortcut](https://chromium.googlesource.com/chromium/src/+/refs/heads/lkgr/chrome/browser/web_applications/os_integration/web_app_shortcut_linux.cc).
+
+## Video nổi Picture-in-Picture (PiP)
+
+1. Mở màn hình điện thoại trong Android Control (tab Chrome hoặc cửa sổ app).
+2. Mở YouTube/trình phát video trên điện thoại, chọn video và bật toàn màn hình ngang nếu muốn khung video lớn.
+3. Bấm **PiP** trên đầu màn hình điều khiển. Kéo/đổi kích thước cửa sổ nổi, rồi chuyển sang công việc khác hoặc thu nhỏ app gốc. Giữ app/tab gốc mở; đóng tab, ngắt USB, đổi thiết bị hoặc chuyển cửa sổ sẽ đóng PiP.
+4. Cửa sổ nổi có phát/tạm dừng, âm lượng và **Về app**. Đóng PiP vẫn giữ phiên màn hình chính. PiP chỉ hiển thị, không chuyển chạm từ hình nổi vào app điện thoại.
+
+Mặc định âm thanh phát trên điện thoại. Chọn **Nghe trên máy tính** ở nhóm **Video nổi** hoặc nút âm thanh trong PiP để chuyển toàn bộ âm thanh đầu ra của điện thoại sang máy tính. Loa điện thoại có thể im lặng; bấm trả âm thanh về điện thoại để tắt chuyển. Không thu microphone, không ghi âm/video, không tự bật khi mở PiP. Tiến trình âm thanh dừng khi phiên video kết thúc hoặc máy chủ đóng. Âm thanh/hình có thể có độ trễ khác nhau; ứng dụng chặn capture có thể không phát được âm thanh.
+
+PiP hiển thị màn hình hiện tại, bao gồm thông báo nếu xuất hiện; chuyển app trên điện thoại sẽ đổi nội dung PiP. Không tự bật Không làm phiền hay thay đổi cài đặt thông báo. Dùng [Document Picture-in-Picture của Chrome](https://developer.chrome.com/docs/web-platform/document-picture-in-picture) để có cửa sổ nổi và nút riêng; trình duyệt cũ có thể dùng video PiP cơ bản. Luồng hình USB dùng lại phiên đang mở, chỉ vẽ thêm khi PiP hoạt động; không quay/giải mã thêm một luồng video.
+
+**Netflix và video DRM:** có thể chỉ thấy khung đen vì nội dung không cho phép phản chiếu. PiP không bỏ qua DRM/FLAG_SECURE. Khi bị chặn, dùng Netflix/trình phát chính thức trên máy tính. Xem [giới hạn Netflix của scrcpy](https://github.com/Genymobile/scrcpy/issues/5405) và [âm thanh scrcpy v5.1](https://github.com/Genymobile/scrcpy/blob/v5.1/doc/audio.md).
+
+### PiP bị cửa sổ khác che trên GNOME/Wayland
+
+Một số phiên GNOME/Wayland không giữ PiP của Chrome trên cùng dù đã dùng đúng API. Cài tiện ích GNOME [PiP on top](https://extensions.gnome.org/extension/4691/pip-on-top/) để hệ thống ghim cửa sổ PiP:
+
+```bash
+/usr/bin/python3 desktop_pip.py --install
+```
+
+GNOME hiện hộp thoại xác nhận **Cài đặt** rồi tải phiên bản tương thích từ kho Extensions. Không cần khởi động lại Chrome hay đăng xuất nếu cài qua lệnh này. Tiện ích áp dụng cho các cửa sổ PiP được nhận diện, kể cả PiP của ứng dụng khác. Tắt bằng `gnome-extensions disable pip-on-top@rafostar.github.com` nếu muốn bỏ cơ chế tự ghim.
+
+Trên GNOME/Wayland, Android Control ưu tiên video PiP chuẩn vì Chrome dùng tên app gốc cho Document PiP; tiện ích không nhận diện đúng cửa sổ này. Video PiP chuẩn có tiêu đề được tiện ích hỗ trợ. Nút âm thanh vẫn dùng ở giao diện chính. Các môi trường khác giữ Document PiP với nút điều khiển riêng. Giao diện đọc trạng thái hỗ trợ ghim, báo rõ khi chưa bật; không tự cài tiện ích hoặc tự bật quyền từ trang web. Tạm thời có thể dùng menu cửa sổ PiP (Alt+Space) → **Always on Top / Luôn ở trên cùng**. Đọc [giới hạn Chromium/Wayland](https://nickdiego.dev/blog/chromium-ozone-wayland-the-last-mile-stretch/).
+
+## Nhóm mở nhanh app
+
+Thanh bên dưới view-actions có **Chat Apps** (Lark, Zalo số 2, Zalo số 1, Telegram) và **Media** (YouTube, YT Music, Spotify). Bấm từng app để mở trên điện thoại đang chọn; không mở cả nhóm cùng lúc. **⚙ Nhóm app** mở cài đặt: thêm/xóa nhóm và app, sửa tên nút, package và Android user ID, rồi bấm **Lưu nhóm app**. Tối đa 8 nhóm, 12 app mỗi nhóm; cấu hình lưu trong localStorage của profile Chrome hiện tại. Nút Mặc định chỉ nạp bản nháp, cần Lưu để áp dụng.
+
+Zalo số 1 dùng user 0; Zalo số 2 dùng `dual`, tự nhận diện profile có tên Dual/Dual Messenger. Nếu firmware không cung cấp tên phù hợp, cần điền user ID thực của bản nhân đôi trong settings; ứng dụng báo lỗi thay vì mở nhầm user 0. Không hỗ trợ vượt giới hạn profile/Secure Folder. App chưa cài hoặc bị Android chặn sẽ báo lỗi.
+
+## Lưu tệp / ảnh về máy tính
+
+Bấm **↓ Lưu tệp / ảnh** trên thanh màn hình, hoặc mở nhóm cùng tên trong cột công cụ. Chọn Download, DCIM, Pictures, Documents, Movies hoặc Music, rồi **Đọc thư mục**. Bấm thư mục con để mở, bấm tệp để chọn, sau đó **Lưu tệp đã chọn**. Danh sách có 200 mục mỗi trang, nút **Trang tệp tiếp** khi còn mục. Đổi thư mục gốc và bấm Đọc thư mục để quay lại trang đầu. **Lưu ảnh màn hình** tải PNG của màn hình hiện tại khi bạn chủ động bấm; nội dung bảo vệ vẫn tuân theo giới hạn chụp của Android.
+
+Tệp được sao chép qua USB, tối đa 100 MB mỗi tệp, rồi chuyển tới trình tải xuống của Chrome. Vị trí lưu theo cấu hình tải xuống của Chrome; xem bằng Ctrl+J. Thao tác Lưu giữ nguyên tệp gốc, không tự mở tệp và không đọc thư mục riêng app/Secure Folder. Với ảnh hoặc tài liệu trong Lark/Zalo, trước tiên dùng Lưu/Tải xuống trong ứng dụng để đưa vào thư mục dùng chung. Tệp tạm trên máy tính được xóa sau khi hoàn tất hoặc lỗi; danh sách tệp chỉ giữ trong tab.
+
+### Xem trước và xóa
+
+Mỗi tệp có nút **Xem** và **Xóa**; thư mục có nút **Xóa** bên cạnh nút mở. Chọn tệp rồi bấm **Xem trước** cũng được. Preview hỗ trợ PNG/JPEG/GIF/WebP/BMP, PDF, văn bản UTF-8 (TXT/MD/CSV/JSON/XML/YAML/log/mã nguồn), MP4/WebM và âm thanh MP3/M4A/WAV/OGG nếu Chrome hỗ trợ codec. Giới hạn preview là 20 MB, riêng văn bản 1 MB. HTML, SVG, Office và định dạng khác cần tải về để mở. Preview chỉ tải khi bấm, nội dung nằm trong bộ nhớ tab; đóng preview sẽ giải phóng URL/media, tệp tạm máy chủ được dọn sau mỗi yêu cầu.
+
+**Xóa** hiển thị đúng đường dẫn, kiểm tra lại mục và yêu cầu bấm **Xóa vĩnh viễn**. Xóa thư mục bao gồm toàn bộ nội dung và không có thùng rác/hoàn tác. Không cho xóa các thư mục gốc Download/DCIM/Pictures/Documents/Movies/Music hoặc xóa qua đường dẫn liên kết. Xác nhận gắn với thiết bị và đường dẫn, dùng một lần, hết hạn sau 60 giây. Nếu mục đã thay đổi hoặc hết hạn, đọc lại và xác nhận lại. Không có thao tác xóa tự động.

@@ -137,6 +137,55 @@ stray=$(find "${YEAR_ROOT}" -type f -path "*/duplicates/site*.log" 2>/dev/null)
 [ -z "$stray" ] || fail "byte-identical junk log was diverted to duplicates/: $stray"
 echo "OK: byte-identical junk logs are both deleted outright, none diverted to duplicates/"
 
+echo "== company ACB statements: filed by year/quarter, other accounts untouched =="
+ACB_ROOT="${IVAR_DATA_DIR}/ngan hang/sao ke"
+mkdir -p "${ACB_ROOT}/2025/quy 4"
+for name in 51364767_SAOKE_TK_202611.xlsx 51364767_SAOKE_TK_202512.xlsx 51364767_SAOKE_TK_20260926-20261026.pdf 11090087_SAOKE_TK_202611.xlsx; do
+  printf 'statement %s' "$name" >"${YEAR_ROOT}/${name}"
+done
+run_organizer --plan-managed-rules
+[ -f "${YEAR_ROOT}/51364767_SAOKE_TK_202611.xlsx" ] || fail "plan mode moved ACB statement"
+run_organizer --apply-managed-rules
+[ -f "${ACB_ROOT}/2026/Q4/51364767_SAOKE_TK_202611.xlsx" ] || fail "ACB statement not filed in 2026/Q4"
+[ -f "${ACB_ROOT}/2025/quy 4/51364767_SAOKE_TK_202512.xlsx" ] || fail "ACB statement did not reuse the existing quarter folder"
+[ -f "${YEAR_ROOT}/Kế toán - tài chính/Sao kê/51364767_SAOKE_TK_20260926-20261026.pdf" ] || fail "cross-quarter statement was not left to the shared rule"
+[ -f "${YEAR_ROOT}/Kế toán - tài chính/Sao kê/11090087_SAOKE_TK_202611.xlsx" ] || fail "unreadable personal statement was not left for review"
+printf 'different content' >"${YEAR_ROOT}/51364767_SAOKE_TK_202611.xlsx"
+run_organizer --apply-managed-rules
+[ "$(cat "${ACB_ROOT}/2026/Q4/51364767_SAOKE_TK_202611.xlsx")" = "statement 51364767_SAOKE_TK_202611.xlsx" ] || fail "archived ACB statement was overwritten"
+[ -f "${YEAR_ROOT}/51364767_SAOKE_TK_202611.xlsx" ] || fail "colliding ACB statement was lost"
+echo "OK: company ACB statements filed by quarter without overwriting"
+
+echo "== personal accounts: private archive, never the company one =="
+PRIVATE_ROOT="${TMP_HOME}/Private/ngan hang/sao ke"
+python3 - "$YEAR_ROOT" <<'PY'
+import sys, zipfile
+def book(name, rows):
+    cells = ''.join('<row>' + ''.join(f'<c t="inlineStr"><is><t>{v}</t></is></c>' for v in row) + '</row>' for row in rows)
+    with zipfile.ZipFile(f'{sys.argv[1]}/{name}', 'w') as archive:
+        archive.writestr('xl/worksheets/sheet1.xml', '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' + cells + '</sheetData></worksheet>')
+tcb = lambda account: [['Từ ngày/ From: ', '28/07/2026', ' Đến ngày/ To: ', '26/08/2026'], ['Số tài khoản/ Account no.:', account]]
+book('11090087_SAOKE_TK_202610.xlsx', [['Chủ tài khoản: NGUYEN VAN A']])
+book('SaoKeTK_28072026_26082026.xlsx', tcb('19073007554018'))
+book('SaoKeTK_01072026_31072026.xlsx', tcb('99999999999'))
+book('Saokenhanh-01.10.2026-31.10.2026-107887962276-0.xlsx', [['Kính gửi quý khách hàng: NGUYEN VAN A']])
+book('8700507_SAOKE_TK_202610.xlsx', [['Chủ tài khoản: CONG TY TNHH B']])
+PY
+run_organizer
+[ -f "${PRIVATE_ROOT}/2026/Q4/11090087_SAOKE_TK_202610.xlsx" ] || fail "personal ACB statement not filed"
+[ -f "${PRIVATE_ROOT}/2026/Q3/SaoKeTK_28072026_26082026.xlsx" ] || fail "personal Techcombank statement not filed"
+[ -f "${PRIVATE_ROOT}/2026/Q4/Saokenhanh-01.10.2026-31.10.2026-107887962276-0.xlsx" ] || fail "personal VietinBank statement not filed"
+[ -f "${YEAR_ROOT}/Kế toán - tài chính/Sao kê/SaoKeTK_01072026_31072026.xlsx" ] || fail "unlisted account was not left for review"
+[ -f "${YEAR_ROOT}/Kế toán - tài chính/Sao kê/8700507_SAOKE_TK_202610.xlsx" ] || fail "company-held statement entered the private archive"
+echo "OK: personal statements filed privately"
+
+echo "== Saokenhanh statements keep their year folder =="
+VTB="Saokenhanh-01.11.2026-30.11.2026-113600098383-0.xlsx"
+printf 'vietinbank' >"${YEAR_ROOT}/${VTB}"
+run_organizer
+[ -f "${ACB_ROOT}/2026/${VTB}" ] || fail "Saokenhanh statement routing changed"
+echo "OK: Saokenhanh routing unchanged"
+
 echo "ALL MANAGED ROUTE INTEGRATION CHECKS PASSED"
 
 echo "== inbox routing: nested intake reports use canonical destinations =="

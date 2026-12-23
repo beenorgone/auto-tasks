@@ -67,6 +67,33 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), expected)
         self.assertFalse(result['duplicate'])
 
+    def test_invoice_check_uses_erp_preset_and_requires_acknowledgement(self):
+        self.target['fields'][0]['ai_check']='po_invoice'
+        self.client.request.side_effect=[self.policy('erp_attach','erp_attach_ai'),(200,self.target),
+            (201,{'status':'uploaded','ai':{'queued':True,'check':'po_invoice','note_uid':'note-1'}})]
+        result=intake.run(self.attach('--send','--ai-check','po_invoice'),self.client)
+        fields=self.client.request.call_args.kwargs['upload'][3]
+        self.assertEqual('po_invoice',fields['ai_check']);self.assertEqual('analysis',fields['ai_mode'])
+        self.assertTrue(result['result']['ai']['queued'])
+
+    def test_invoice_check_blocks_old_server_before_upload(self):
+        self.client.request.side_effect=[self.policy('erp_attach','erp_attach_ai'),(200,self.target)]
+        with self.assertRaisesRegex(intake.IntakeError,'Cần cập nhật ERP'):
+            intake.run(self.attach('--send','--ai-check','po_invoice'),self.client)
+        self.assertEqual(2,self.client.request.call_count)
+
+    def test_invoice_check_blocks_unapproved_ai_flow(self):
+        self.client.request.return_value=self.policy('erp_attach')
+        with self.assertRaisesRegex(intake.IntakeError,'erp_attach_ai'):
+            intake.run(self.attach('--send','--ai-check','po_invoice'),self.client)
+        self.assertEqual(1,self.client.request.call_count)
+
+    def test_missing_check_ack_after_upload_requires_manual_verification(self):
+        self.target['fields'][0]['ai_check']='po_invoice'
+        self.client.request.side_effect=[self.policy('erp_attach','erp_attach_ai'),(200,self.target),(201,{'status':'uploaded'})]
+        with self.assertRaisesRegex(intake.IntakeError,'Kiểm tra PO trước khi gửi lại'):
+            intake.run(self.attach('--send','--ai-check','po_invoice'),self.client)
+
     def test_disabled_flow_denies_write(self):
         self.client.request.return_value = self.policy('erp_attach')
         with self.assertRaisesRegex(intake.IntakeError, 'erp_attach_ai'):

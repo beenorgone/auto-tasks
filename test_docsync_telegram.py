@@ -47,6 +47,12 @@ class TelegramBridgeTests(unittest.TestCase):
         self.run_sync()
         self.assertEqual(1, sum(c['op'] == 'submit' for c in self.calls))
 
+    def test_questions_off_sends_nothing_and_keeps_file(self):
+        self.config['ask_purchase'] = False
+        self.run_sync()
+        self.assertFalse(any(c['op'] == 'submit' for c in self.calls))
+        self.assertTrue(self.source.exists())
+
     def test_changed_file_cannot_reuse_approval(self):
         self.run_sync()
         self.source.write_bytes(b'changed bytes')

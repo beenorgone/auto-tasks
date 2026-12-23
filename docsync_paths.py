@@ -8,6 +8,8 @@ from tempfile import NamedTemporaryFile
 
 
 OPTIONAL_SCAN_PATHS = ('DOCSYNC_DOCUMENTS_SCAN', 'DOCSYNC_DOWNLOADS_SCAN')
+# rclone has no remote by this name, so every Drive command fails instead of touching a local path.
+DRIVE_OFF = 'docsync-drive-chua-cau-hinh:'
 
 
 def workspace_defaults(home=None):
@@ -88,19 +90,68 @@ def save_workspace_paths(values):
         if paths[key] and Path(paths[key]).is_relative_to(accounting):
             raise ValueError('Không dùng thư mục đích hoặc thư mục con của đích làm nguồn quét.')
 
-    config = workspace_config()
-    config.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     paths_to_save = saved_paths()
     paths_to_save.update({key: value for key, value in paths.items() if key not in overrides})
+    write_config(workspace_config(), paths_to_save)
+
+
+def write_config(config, data):
+    config.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with NamedTemporaryFile('w', encoding='utf-8', dir=config.parent, delete=False) as stream:
         temporary = Path(stream.name)
         try:
-            json.dump(paths_to_save, stream, ensure_ascii=False, indent=2)
+            json.dump(data, stream, ensure_ascii=False, indent=2)
             stream.write('\n')
             stream.flush()
             temporary.replace(config)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+def drive_config(home=None):
+    return workspace_config(home).with_name('drive.json')
+
+
+def clean_drive_settings(values):
+    """Remote name ('' turns Drive off) and the machine's copy of that remote."""
+    if (not isinstance(values, dict) or values.keys() != {'DOCSYNC_RCLONE_REMOTE', 'DOCSYNC_GDRIVE_LOCAL'}
+            or not all(isinstance(value, str) for value in values.values())):
+        raise ValueError('Cấu hình Google Drive không hợp lệ.')
+    remote = values['DOCSYNC_RCLONE_REMOTE'].strip()
+    if remote:
+        remote = remote.removesuffix(':') + ':'
+        if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.+@ -]*:', remote):
+            raise ValueError('Tên remote rclone không hợp lệ.')
+    raw = values['DOCSYNC_GDRIVE_LOCAL'].strip()
+    if len(raw) > 4096 or any(ord(char) < 32 for char in raw):
+        raise ValueError('Đường dẫn bản sao Drive không hợp lệ.')
+    try:
+        local = Path(raw).expanduser()
+    except RuntimeError as error:
+        raise ValueError('Không đọc được đường dẫn bản sao Drive.') from error
+    if not local.is_absolute() or local.resolve() == Path('/'):
+        raise ValueError('Thư mục bản sao Drive phải là đường dẫn tuyệt đối.')
+    return {'DOCSYNC_RCLONE_REMOTE': remote, 'DOCSYNC_GDRIVE_LOCAL': str(local)}
+
+
+def drive_settings(home=None):
+    values = {'DOCSYNC_RCLONE_REMOTE': 'beenorgone-gDrive:',
+              'DOCSYNC_GDRIVE_LOCAL': str(Path(home or Path.home()) / 'Documents/Drives/gDriveProjects')}
+    try:
+        values = json.loads(drive_config(home).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        pass
+    except ValueError as error:
+        raise OSError('File cấu hình Google Drive không hợp lệ.') from error
+    try:
+        values = clean_drive_settings(values)
+        return clean_drive_settings({key: os.environ.get(key) or value for key, value in values.items()})
+    except ValueError as error:
+        raise OSError(str(error)) from error
+
+
+def save_drive_settings(values):
+    write_config(drive_config(), clean_drive_settings(values))
 
 
 def state_directory(home=None):
@@ -127,5 +178,5 @@ def archive_relative(relative, year):
 
 
 if __name__ == '__main__':
-    for key, value in {**workspace_paths(), 'STATE_DIR': str(state_directory())}.items():
+    for key, value in {**workspace_paths(), **drive_settings(), 'STATE_DIR': str(state_directory())}.items():
         print(f'{key}={shlex.quote(value)}')

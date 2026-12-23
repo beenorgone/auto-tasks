@@ -1,6 +1,8 @@
 """Shared work-topic layout. Workflow state lives in Kanban, never root buckets."""
 from pathlib import Path
 
+from docsync_statements import COMPANY_ACCOUNTS, PRIVATE_ACCOUNTS, PRIVATE_ARCHIVE
+
 TOPICS = {
     'san_xuat': 'Sản xuất', 'mua_hang': 'Mua hàng - dịch vụ',
     'giao_van': 'Giao vận', 'kinh_doanh': 'Kinh doanh', 'qc': 'QC',
@@ -171,6 +173,15 @@ def system_file_routes(paths):
             operation('Sao kê Saokenhanh',
                       'Tên file dạng saokenhanh-DD.MM.YYYY-DD.MM.YYYY-… và ngày bắt đầu hợp lệ. Đích cùng tên được giữ nguyên.',
                       accounting / BANK_ARCHIVE / '<năm>'),
+            operation('Sao kê ACB doanh nghiệp',
+                      'Tên file dạng <số TK>_SAOKE_TK_YYYYMM hoặc _YYYYMMDD-YYYYMMDD của TK ' + ', '.join(COMPANY_ACCOUNTS)
+                      + ', kỳ nằm trong một quý.',
+                      accounting / BANK_ARCHIVE / '<năm>/<quý>'),
+            operation('Sao kê tài khoản cá nhân nhận hộ công ty',
+                      'Mẫu ACB (<số TK>_SAOKE_TK_…), Techcombank (SaoKeTK_…), VietinBank (Saokenhanh-…, lich-su-giao-dich…) của TK '
+                      + ', '.join(PRIVATE_ACCOUNTS) + '. Đọc phần đầu file khi tên thiếu số TK. Kỳ vắt hai quý, TK chưa khai hoặc '
+                      'file không đọc được theo quy tắc sao kê chung. Đích cùng tên được giữ nguyên.',
+                      accounting.parent / PRIVATE_ARCHIVE / '<năm>/<quý>'),
         ]},
         {'title': 'Tiếp nhận và hồ sơ', 'operations': [
             operation('Hồ sơ mua vào ZIP',

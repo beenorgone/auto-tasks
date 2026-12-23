@@ -189,6 +189,60 @@ if "dashboard" in sys.argv:
                         server.shutdown()
                         thread.join()
 
+    def test_company_queue_requires_local_origin_and_csrf_before_mutations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = self.make_state(temporary)
+            with patch.object(APP, 'APP_STATE', state), patch.object(APP.erp_queue, 'act') as act:
+                with APP.ThreadingHTTPServer(('127.0.0.1', 0), APP.AppHandler) as server:
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+                    try:
+                        connection.request('POST', '/api/erp-queue', json.dumps({'action': 'upload', 'files': ['a'*64]}))
+                        response=connection.getresponse();response.read()
+                        self.assertEqual(403,response.status)
+                        act.assert_not_called()
+                        connection.request('GET', '/api/erp-queue/preview?sha256='+'a'*64)
+                        response=connection.getresponse();response.read()
+                        self.assertEqual(403,response.status)
+                        connection.request('GET', '/erp-queue')
+                        response=connection.getresponse();body=response.read().decode()
+                        self.assertEqual(200,response.status)
+                        self.assertIn('Chờ tải ERP',body)
+                        self.assertNotIn('__DOCSYNC_TOKEN__',body)
+                    finally:
+                        connection.close();server.shutdown();thread.join()
+
+    def test_queue_token_renewal_and_stale_preview_after_restart(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state=self.make_state(temporary)
+            with patch.object(APP,'APP_STATE',state),patch.object(APP.erp_queue,'act',return_value={'ok': True}) as act:
+                with APP.ThreadingHTTPServer(('127.0.0.1',0),APP.AppHandler) as server:
+                    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+                    connection=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=3)
+                    try:
+                        body=json.dumps({'action':'approve','files':['a'*64]})
+                        connection.request('POST','/api/erp-queue',body,{'X-CSRF-Token':'old-process-token'})
+                        response=connection.getresponse();data=json.load(response)
+                        self.assertEqual(403,response.status);self.assertEqual('local_token_expired',data['code'])
+                        act.assert_not_called()
+                        connection.request('GET','/api/session')
+                        response=connection.getresponse();response.read();self.assertEqual(403,response.status)
+                        connection.request('GET','/api/session',headers={'X-DocSync-Session':'renew','Origin':'https://outside.invalid'})
+                        response=connection.getresponse();response.read();self.assertEqual(403,response.status)
+                        connection.request('GET','/api/session',headers={'X-DocSync-Session':'renew'})
+                        response=connection.getresponse();session=json.load(response)
+                        self.assertEqual(200,response.status);self.assertEqual(state.csrf_token,session['token'])
+                        connection.request('POST','/api/erp-queue',body,{'X-CSRF-Token':session['token']})
+                        response=connection.getresponse();response.read();self.assertEqual(200,response.status)
+                        act.assert_called_once()
+                        connection.request('GET','/api/erp-queue/preview?sha256='+'a'*64+'&token=old-process-token')
+                        response=connection.getresponse();response.read()
+                        self.assertEqual(303,response.status)
+                        self.assertEqual('/erp-queue?preview='+'a'*64,response.getheader('Location'))
+                    finally:
+                        connection.close();server.shutdown();thread.join()
+
     def test_folder_settings_take_effect_without_restarting_app(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)

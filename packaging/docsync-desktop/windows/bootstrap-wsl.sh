@@ -33,7 +33,7 @@ chown -R docsync:docsync "$stage"
 app="$user_home/.local/share/docsync/app"
 if [ ! -f "$app/.warehouse-install" ]; then
     if [ -e "$app" ]; then echo 'Existing unmanaged DocSync installation; stop without overwriting.' >&2; exit 1; fi
-    runuser -u docsync -- env HOME="$user_home" "$stage/DocSync-Ubuntu/install.sh" --no-start
+    runuser -u docsync -- env HOME="$user_home" "$stage/DocSync-Ubuntu/install.sh" --no-start --yes
 fi
 runuser -u docsync -- env HOME="$user_home" PYTHONPATH="$app" /usr/bin/python3 "$app/warehouse_setup.py" --downloads "$windows_downloads"
 printf '%s\n' warehouse-v0.2 > "$app/.warehouse-install"

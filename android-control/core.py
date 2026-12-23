@@ -108,18 +108,31 @@ def foreground(serial):
     return match[1]
 
 
-def launch(serial, package):
-    package = APPS.get(package, package)
-    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+', package):
+def launch(serial, package, user=0):
+    if not isinstance(package, str):
         raise ControlError('Tên gói ứng dụng không hợp lệ.')
-    raw = shell(serial, 'cmd', 'package', 'resolve-activity', '--brief', '--user', '0',
+    package = APPS.get(package, package)
+    if not isinstance(package, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+', package):
+        raise ControlError('Tên gói ứng dụng không hợp lệ.')
+    if user == 'dual':
+        users = shell(serial, 'pm', 'list', 'users').decode(errors='replace')
+        matches = re.findall(r'UserInfo\{(\d+):([^:}]+):', users)
+        candidates = [int(uid) for uid, name in matches if re.search(r'dual|dualmessenger', name, re.I)]
+        if len(candidates) != 1:
+            raise ControlError('Chưa xác định được profile Zalo số 2. Chọn Android user ID trong cài đặt nhóm app.')
+        user = candidates[0]
+    if type(user) is not int or not 0 <= user <= 99999:
+        raise ControlError('Android user ID không hợp lệ.')
+    raw = shell(serial, 'cmd', 'package', 'resolve-activity', '--brief', '--user', str(user),
                 '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER',
                 package).decode(errors='replace')
     component = next((s.strip() for s in reversed(raw.splitlines())
                       if re.fullmatch(r'[\w.]+/[\w.$]+', s.strip())), None)
     if component is None:
         raise ControlError('Không tìm thấy màn hình mở ứng dụng.')
-    shell(serial, 'am', 'start', '-n', component)
+    result = shell(serial, 'am', 'start', '--user', str(user), '-n', component).decode(errors='replace')
+    if re.search(r'Error|Exception|Permission Denial', result, re.I):
+        raise ControlError('Không mở được ứng dụng trong profile đã chọn: ' + result[:300])
     return package
 
 
@@ -252,3 +265,11 @@ def scrcpy_command(serial, screen_off=False):
     if screen_off:
         cmd.append('--turn-screen-off')
     return cmd
+
+
+def audio_command(serial):
+    # Reuse runtime validation; output only, never capture the microphone or record.
+    binary=scrcpy_command(serial)[0]
+    return [binary,'--serial',serial,'--no-window','--no-video','--no-control',
+            '--audio-source=output','--audio-codec=raw','--audio-buffer=120',
+            '--require-audio','--verbosity=warn']

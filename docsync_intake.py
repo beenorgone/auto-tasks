@@ -197,9 +197,13 @@ def preflight(client, args):
         flow = 'erp_attach'
         fields = {'type': args.type, 'id': args.id, 'field': args.field}
         route = ERP + '/upload'
+        ai_check = getattr(args, 'ai_check', None)
+        if ai_check:
+            args.ai_mode = 'analysis'
+            fields['ai_check'] = ai_check
         if args.ai_mode:
             if 'erp_attach_ai' not in allowed:
-                raise IntakeError('Luồng erp_attach_ai chưa được chủ sở hữu duyệt cho tài khoản này.')
+                raise IntakeError('Luồng erp_attach_ai chưa được chủ sở hữu duyệt cho tài khoản này.', status=403)
             fields.update(ai=1, ai_mode=args.ai_mode)
     else:
         flow = 'eim_' + args.type
@@ -224,6 +228,10 @@ def preflight(client, args):
                 or not any(isinstance(row, dict) and row.get('key') == args.field for row in options)):
             raise IntakeError('Bản ghi đích hoặc field file không khớp. Chạy docsync intake record để kiểm tra.')
         preview['record'] = record.get('label')
+        if ai_check:
+            selected = next(row for row in options if isinstance(row, dict) and row.get('key') == args.field)
+            if selected.get('ai_check') != ai_check:
+                raise IntakeError('ERP chưa hỗ trợ đối chiếu hóa đơn qua API tại trường đã chọn. Cần cập nhật ERP trước khi tải.', status=412)
         if args.ai_mode and target.get('ai_available') is not True:
             raise IntakeError('AI xử lý tài liệu hiện chưa khả dụng trên site.')
     if args.action == 'reconcile' and args.type == 'carrier_delivery':
@@ -264,6 +272,11 @@ def run(args, client, *, validate_snapshot=None, open_source=None):
         valid = valid and type(result.get('report_id')) is int and result['report_id'] > 0
     if not valid:
         raise IntakeError(f'API trả trạng thái không rõ. Kiểm tra lịch sử với SHA-256 {sha256}.')
+    if args.action == 'attach' and getattr(args, 'ai_check', None):
+        check = result.get('ai')
+        if (not isinstance(check, dict) or check.get('check') != args.ai_check or check.get('queued') is not True
+                or not isinstance(check.get('note_uid'), str) or not check['note_uid']):
+            raise IntakeError(f'File đã được ERP nhận nhưng chưa xác nhận xếp hàng đối chiếu hóa đơn. Kiểm tra PO trước khi gửi lại. SHA-256: {sha256}')
     return {'http_status': status, 'duplicate': status == 200, 'sha256': sha256, 'result': result}
 
 
@@ -318,6 +331,7 @@ def register(parser):
         command.add_argument('--type', required=True)
         command.add_argument('--id', type=int, required=True)
     attach.add_argument('--field', required=True)
+    attach.add_argument('--ai-check', choices=('po_invoice',), help='đối chiếu hóa đơn và đề xuất ngày trên PO, chờ người xác nhận')
     attach.add_argument('--ai-mode', choices=('summary', 'analysis'),
                         help='gửi nội dung cho nhà cung cấp AI đã cấu hình để tạo Ghi chú AI')
     reconcile = group.add_parser('reconcile', help='xem trước hoặc gửi báo cáo đối soát GHTK')

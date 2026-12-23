@@ -2,7 +2,7 @@
 import asyncio
 import struct
 import unittest
-from unittest.mock import patch, AsyncMock
+from unittest.mock import patch, AsyncMock, MagicMock
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 import core
@@ -13,7 +13,7 @@ from web_server import Dashboard, ORIGIN, PORT
 class ProtocolTests(unittest.TestCase):
     def test_toolbar_rotation_and_volume_protocol(self):
         self.assertEqual(control_packet({'type':'rotate'}),bytes([11]))
-        for name,code in [('volume_up',24),('volume_down',25)]:
+        for name,code in [('volume_up',24),('volume_down',25),('media_play_pause',85)]:
             data=control_packet({'type':'key','key':name})
             self.assertEqual(struct.unpack('>I',data[2:6])[0],code)
 
@@ -59,8 +59,10 @@ class HttpSecurityTests(unittest.IsolatedAsyncioTestCase):
         app.router.add_post('/auth', self.d.auth)
         app.router.add_get('/api/status', self.d.status)
         app.router.add_get('/api/settings', self.d.quick_settings)
+        app.router.add_get('/api/pip-desktop', self.d.pip_desktop)
         app.router.add_post('/api/window', self.d.window)
         app.router.add_post('/api/productivity/{operation:snapshot|step}', self.d.productivity_action)
+        app.router.add_post('/api/files/{operation:list|download|screenshot|preview|delete-prepare|delete}', self.d.phone_file)
         app.router.add_post('/api/upload', self.d.upload)
         app.router.add_post('/api/{action}', self.d.action)
         app.router.add_get('/stream', self.d.stream_socket)
@@ -149,6 +151,80 @@ class HttpSecurityTests(unittest.IsolatedAsyncioTestCase):
             r=await self.client.post('/api/productivity/step',headers=self.headers,json={'serial':'USB123','step':{'kind':'key','value':'enter'},'token':'x'})
             self.assertEqual(r.status,400);shell.assert_not_called()
 
+    async def test_preview_streams_safe_mime_and_cleans_temp(self):
+        paths=[]
+        def preview(serial, remote, output):
+            paths.append(output);output.write_bytes(b'<script>alert(1)</script>')
+            return 'notes.txt',output.stat().st_size,'text/plain; charset=utf-8'
+        with patch('web_server.core.select',return_value='USB123'),patch('web_server.phone_files.preview',side_effect=preview):
+            r=await self.client.post('/api/files/preview',headers=self.headers,json={'serial':'USB123','path':'Download/notes.txt'})
+            self.assertEqual(r.status,200);self.assertTrue(r.headers['Content-Type'].startswith('text/plain'))
+            self.assertTrue(r.headers['Content-Disposition'].startswith('inline;'))
+            self.assertIn(b'<script>',await r.read())
+        self.assertFalse(paths[0].exists())
+
+    async def test_delete_requires_confirmation_and_one_use_token(self):
+        expected={'path':'Download/a','target':'/sdcard/Download/a','fingerprint':'one','directory':False}
+        with patch('web_server.core.select',return_value='USB123'),patch('web_server.phone_files.deletion_snapshot',return_value=expected),patch('web_server.phone_files.delete',return_value={'ok':True}) as delete:
+            r=await self.client.post('/api/files/delete-prepare',headers=self.headers,json={'serial':'USB123','path':'Download/a'})
+            token=(await r.json())['token'];delete.assert_not_called()
+            body={'serial':'USB123','path':'Download/a','token':token}
+            r=await self.client.post('/api/files/delete',headers=self.headers,json=body)
+            self.assertEqual(r.status,400);delete.assert_not_called()
+            body['confirm']=True
+            r=await self.client.post('/api/files/delete',headers=self.headers,json=body)
+            self.assertEqual(r.status,200);delete.assert_called_once_with('USB123','Download/a',expected)
+            r=await self.client.post('/api/files/delete',headers=self.headers,json=body)
+            self.assertEqual(r.status,400);self.assertEqual(delete.call_count,1)
+
+    async def test_delete_rejects_wrong_path_and_expired_token(self):
+        import time
+        expected={'path':'Download/a','target':'/sdcard/Download/a','fingerprint':'one','directory':False}
+        with patch('web_server.core.select',return_value='USB123'),patch('web_server.phone_files.delete') as delete:
+            for token,created,remote in [('expired',time.monotonic()-61,'Download/a'),('wrong',time.monotonic(),'Download/b')]:
+                self.d.file_deletions[token]={'serial':'USB123','snapshot':expected,'created':created}
+                r=await self.client.post('/api/files/delete',headers=self.headers,json={'serial':'USB123','path':remote,'token':token,'confirm':True})
+                self.assertEqual(r.status,400)
+            delete.assert_not_called()
+
+    async def test_delete_routes_reject_unauthenticated_requests(self):
+        with patch('web_server.phone_files.delete') as delete,patch('web_server.phone_files.deletion_snapshot') as prepare:
+            for operation in ('preview','delete-prepare','delete'):
+                r=await self.client.post('/api/files/'+operation,headers={'Host':f'127.0.0.1:{PORT}','Origin':ORIGIN},json={'serial':'USB123','path':'Download/a'})
+                self.assertEqual(r.status,401)
+            delete.assert_not_called();prepare.assert_not_called()
+
+    async def test_phone_files_require_auth_and_exact_device(self):
+        with patch('web_server.phone_files.export') as export:
+            r = await self.client.post('/api/files/download', headers={'Host':f'127.0.0.1:{PORT}', 'Origin':ORIGIN}, json={'serial':'USB'})
+            self.assertEqual(r.status,401)
+            r = await self.client.post('/api/files/download', headers=self.headers, json={'path':'Download/a'})
+            self.assertEqual(r.status,400);export.assert_not_called()
+
+    async def test_phone_download_streams_attachment_and_cleans_temp(self):
+        paths=[]
+        def export(serial, remote, output, screenshot):
+            self.assertEqual(serial,'USB123');self.assertEqual(remote,'DCIM/ảnh.png')
+            paths.append(output);output.write_bytes(b'example')
+            return 'ảnh.png',7
+        with patch('web_server.core.select', return_value='USB123'), patch('web_server.phone_files.export',side_effect=export):
+            r = await self.client.post('/api/files/download', headers=self.headers, json={'serial':'USB123','path':'DCIM/ảnh.png'})
+            self.assertEqual(r.status,200);self.assertEqual(await r.read(),b'example')
+            self.assertIn('attachment;',r.headers['Content-Disposition'])
+            self.assertIn('%E1%BA%A3nh.png',r.headers['Content-Disposition'])
+            self.assertEqual(r.headers['Cache-Control'],'no-store')
+        self.assertFalse(paths[0].exists())
+
+    async def test_phone_download_failure_cleans_temp(self):
+        paths=[]
+        def export(serial, remote, output, screenshot):
+            paths.append(output);output.write_bytes(b'partial')
+            raise core.ControlError('disconnected')
+        with patch('web_server.core.select', return_value='USB123'), patch('web_server.phone_files.export',side_effect=export):
+            r = await self.client.post('/api/files/download', headers=self.headers, json={'serial':'USB123','path':'Download/a'})
+            self.assertEqual(r.status,400)
+        self.assertFalse(paths[0].exists())
+
     async def test_upload_auth_and_missing_device(self):
         with patch('web_server.productivity.push') as push:
             r=await self.client.post('/api/upload',headers={'Host':f'127.0.0.1:{PORT}','Origin':ORIGIN})
@@ -176,6 +252,66 @@ class HttpSecurityTests(unittest.IsolatedAsyncioTestCase):
         with patch('web_server.core.select',return_value='USB123'),patch('web_server.productivity.push') as push:
             r=await self.client.post('/api/upload?serial=USB123',headers=self.headers,data=form)
             self.assertEqual(r.status,400);push.assert_not_called()
+
+    async def test_audio_requires_auth_and_same_origin(self):
+        with patch('web_server.subprocess.Popen') as start:
+            for headers,status in [({'Host':f'127.0.0.1:{PORT}','Origin':ORIGIN},401),({**self.headers,'Origin':'https://evil.example'},403)]:
+                r=await self.client.post('/api/audio',headers=headers,json={'serial':'USB123','enabled':True})
+                self.assertEqual(r.status,status)
+            start.assert_not_called()
+
+    async def test_audio_requires_boolean_and_matching_video_session(self):
+        from types import SimpleNamespace
+        with patch('web_server.core.select',return_value='USB123'),patch('web_server.subprocess.Popen') as start:
+            for enabled in ('true',True):
+                r=await self.client.post('/api/audio',headers=self.headers,json={'serial':'USB123','enabled':enabled})
+                self.assertEqual(r.status,400)
+            self.d.stream=SimpleNamespace(serial='OTHER')
+            r=await self.client.post('/api/audio',headers=self.headers,json={'serial':'USB123','enabled':True})
+            self.assertEqual(r.status,400);start.assert_not_called()
+
+    async def test_audio_start_is_explicit_idempotent_and_can_stop(self):
+        from types import SimpleNamespace
+        self.d.stream=SimpleNamespace(serial='USB123')
+        proc=MagicMock();proc.poll.return_value=None
+        with patch('web_server.core.select',return_value='USB123'),patch('web_server.core.audio_command',return_value=['runtime','--no-window']),patch('web_server.subprocess.Popen',return_value=proc) as start:
+            for _ in range(2):
+                r=await self.client.post('/api/audio',headers=self.headers,json={'serial':'USB123','enabled':True})
+                self.assertEqual(r.status,200);self.assertTrue((await r.json())['enabled'])
+            start.assert_called_once()
+            r=await self.client.post('/api/audio',headers=self.headers,json={'serial':'USB123','enabled':False})
+            self.assertEqual(r.status,200);self.assertFalse((await r.json())['enabled'])
+            proc.terminate.assert_called_once();self.assertFalse(self.d.audio)
+
+    async def test_audio_start_failure_does_not_report_enabled(self):
+        from types import SimpleNamespace
+        self.d.stream=SimpleNamespace(serial='USB123')
+        proc=MagicMock();proc.poll.return_value=1
+        with patch('web_server.core.select',return_value='USB123'),patch('web_server.core.audio_command',return_value=['runtime']),patch('web_server.subprocess.Popen',return_value=proc):
+            r=await self.client.post('/api/audio',headers=self.headers,json={'serial':'USB123','enabled':True})
+            self.assertEqual(r.status,400);self.assertFalse(self.d.audio)
+
+    async def test_stopping_video_also_stops_audio(self):
+        from types import SimpleNamespace
+        bridge=SimpleNamespace(serial='USB123',close=AsyncMock());self.d.stream=bridge
+        proc=MagicMock();proc.poll.return_value=None;self.d.audio['USB123']=proc
+        await self.d.stop_stream()
+        bridge.close.assert_awaited_once();proc.terminate.assert_called_once()
+        self.assertIsNone(self.d.stream);self.assertFalse(self.d.audio)
+
+    async def test_disconnected_device_cleans_audio_and_status(self):
+        proc=MagicMock();proc.poll.return_value=None;self.d.audio['USB123']=proc
+        with patch('web_server.core.devices',return_value=[]):
+            r=await self.client.get('/api/status',headers=self.headers)
+            self.assertEqual(r.status,200);self.assertEqual((await r.json())['audio'],[])
+            proc.terminate.assert_called_once()
+
+    async def test_pip_desktop_status_requires_auth(self):
+        with patch('web_server.desktop_pip.status',return_value={'required':True,'ready':True}) as status:
+            r=await self.client.get('/api/pip-desktop',headers={'Host':f'127.0.0.1:{PORT}'})
+            self.assertEqual(r.status,401);status.assert_not_called()
+            r=await self.client.get('/api/pip-desktop',headers=self.headers)
+            self.assertEqual(r.status,200);self.assertTrue((await r.json())['ready'])
 
     async def test_request_body_limit(self):
         r=await self.client.post('/api/open',headers=self.headers,data='a'*21000)

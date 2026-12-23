@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Android Control</title><link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png"><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#102d52">
-  <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/productivity.js" defer></script>
+  <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/app-groups.js" defer></script><script src="/productivity.js" defer></script><script src="/pip.js" defer></script>
 </head>
 <body class="menus-collapsed">
 <header class="app-header">
@@ -17,10 +17,13 @@
       <div class="view-actions">
         <button id="toggle-menus" class="text" aria-expanded="false" aria-controls="app-groups phone-toolbar" title="Mở nhóm ứng dụng và thao tác nhanh">☰ Menu</button>
         <button id="keyboard-focus" class="text" disabled aria-pressed="false" title="Chạm ô nhập trên điện thoại rồi gõ bằng bàn phím máy tính">Gõ trực tiếp</button>
+        <button id="pip-toggle" class="text" disabled aria-pressed="false" title="Video nổi trên các cửa sổ khác">▣ PiP</button>
+        <button id="open-phone-files" class="text" title="Lưu tệp, ảnh hoặc ảnh màn hình từ điện thoại">↓ Lưu tệp / ảnh</button>
         <button id="fullscreen" class="text" title="Phóng toàn màn hình điều khiển">Toàn màn hình</button>
         <button id="toggle-tools" class="text" aria-expanded="true" aria-controls="tools">Ẩn công cụ →</button>
       </div>
     </div>
+    <nav id="app-groups" class="app-groups" aria-label="Mở nhanh ứng dụng theo nhóm"></nav>
     <div id="phone-toolbar" class="mobile-toolbar" aria-label="Thao tác nhanh điện thoại">
       <button data-key="back" disabled title="Alt+Shift+B">← Quay lại</button><button data-key="home" disabled title="Alt+Shift+H">⌂ Home</button><button data-key="recents" disabled title="Alt+Shift+R">▣ Gần đây</button><button data-key="volume_down" disabled>Âm −</button><button data-key="volume_up" disabled>Âm +</button><button id="mobile-rotate" disabled>Xoay màn hình</button><button id="mobile-power" disabled>Màn hình vật lý</button>
     </div>
@@ -71,6 +74,24 @@
         </div>
       </details>
     </div></details>
+      <details class="card tool-group" id="app-group-settings">
+        <summary>Cài đặt nhóm app</summary><div class="group-content">
+          <p class="hint">Đổi tên nhóm, thêm app và chọn profile. Lưu trên trình duyệt này; chỉ mở app khi bấm nút.</p>
+          <div id="app-group-editor"></div>
+          <button id="app-group-add" class="wide">+ Thêm nhóm</button>
+          <div class="split-actions"><button id="app-group-save" class="primary">Lưu nhóm app</button><button id="app-group-reset">Mặc định</button></div>
+          <p id="app-group-status" class="hint" role="status">Chỉnh sửa → Lưu nhóm app → chọn app để mở.</p>
+        </div>
+      </details>
+      <details class="card tool-group" id="pip-settings">
+        <summary>Video nổi · Picture-in-Picture</summary><div class="group-content">
+          <p class="hint">Mở video trên điện thoại, bật toàn màn hình ngang nếu có, rồi bấm PiP phía trên. Kéo và đổi kích thước cửa sổ nổi khi làm việc.</p>
+          <button id="audio-toggle" class="wide" disabled aria-pressed="false">Nghe trên máy tính</button>
+          <p id="audio-status" class="hint" role="status">Âm thanh đang phát trên điện thoại. Chỉ chuyển khi bạn bật.</p>
+          <p id="pip-status" class="hint" role="status">PiP sẵn sàng khi màn hình đã kết nối. Giữ cửa sổ Android Control mở; có thể thu nhỏ.</p>
+          <p class="hint">PiP hiển thị màn hình hiện tại của điện thoại, gồm thông báo nếu xuất hiện. Netflix/video DRM có thể hiện đen do bảo vệ nội dung. Khi đó xem bằng Netflix trên trình duyệt máy tính.</p>
+        </div>
+      </details>
       <details class="card tool-group" id="workflow-panel">
         <summary>Quy trình thao tác</summary>
         <div class="group-content">
@@ -90,6 +111,20 @@
           <p id="file-name" class="hint">Chưa chọn tệp · tối đa 100 MB.</p>
           <button id="file-send" class="primary wide" disabled>Chuyển vào Download/Android-Control</button>
           <p id="file-status" class="hint" role="status">Chỉ chuyển khi bấm nút. Không tự mở hoặc gửi tệp qua ứng dụng.</p>
+        </div>
+      </details>
+      <details class="card tool-group" id="phone-files-panel">
+        <summary>Lưu tệp / ảnh về máy tính</summary><div class="group-content">
+          <p class="hint">Chọn thư mục → xem trước, lưu hoặc xóa. Tải tối đa 100 MB/tệp; preview tối đa 20 MB (văn bản 1 MB).</p>
+          <label for="phone-file-root">Thư mục trên điện thoại</label>
+          <select id="phone-file-root"><option>Download</option><option>DCIM</option><option>Pictures</option><option>Documents</option><option>Movies</option><option>Music</option></select>
+          <div class="split-actions"><button id="phone-files-read">Đọc thư mục</button><button id="phone-files-up" disabled>↑ Thư mục trên</button></div>
+          <p id="phone-files-path" class="hint">Chưa đọc thư mục.</p>
+          <div id="phone-files-list" class="phone-files-list" aria-label="Tệp và thư mục trên điện thoại"></div>
+          <button id="phone-files-next" class="wide" hidden>Trang tệp tiếp →</button>
+          <div class="split-actions"><button id="phone-file-preview" disabled>Xem trước</button><button id="phone-file-save" class="primary" disabled>Lưu tệp đã chọn</button></div>
+          <button id="phone-screen-save" class="wide">Lưu ảnh màn hình</button>
+          <p id="phone-files-status" class="hint" role="status" aria-live="polite">Chọn một mục để xem trước/lưu; xóa cần xác nhận riêng.</p>
         </div>
       </details>
       <details class="card tool-group"><summary>Phím tắt</summary><div class="group-content"><p class="hint">Alt + Shift + phím bên dưới. Không kích hoạt khi đang soạn văn bản.</p><div id="shortcut-list"></div><button id="shortcut-reset" class="text wide">Khôi phục mặc định</button><p id="shortcut-status" class="hint" role="status">Lưu phím tắt trên máy này.</p></div></details>
@@ -142,4 +177,15 @@
   </aside>
 </main>
 <dialog id="pause-dialog"><h2>Tạm tắt USB debugging?</h2><p>Cửa sổ điều khiển sẽ đóng. Bạn cần dùng điện thoại trực tiếp để bật lại Gỡ lỗi USB khi muốn kết nối tiếp.</p><div class="dialog-actions"><button id="pause-cancel">Hủy</button><button id="pause-confirm" class="danger">Tắt và ngắt điều khiển</button></div></dialog>
+<dialog id="phone-preview-dialog" class="phone-preview-dialog" aria-labelledby="phone-preview-title">
+  <div class="section-heading"><h2 id="phone-preview-title">Xem trước tệp</h2><button id="phone-preview-close" aria-label="Đóng xem trước">Đóng</button></div>
+  <p id="phone-preview-path" class="hint"></p><p id="phone-preview-state" role="status" aria-live="polite"></p>
+  <div id="phone-preview-content"></div>
+</dialog>
+<dialog id="phone-delete-dialog" aria-labelledby="phone-delete-title">
+  <h2 id="phone-delete-title">Xóa khỏi điện thoại?</h2>
+  <p id="phone-delete-path" class="delete-path"></p><p id="phone-delete-warning"></p>
+  <p id="phone-delete-state" role="status" aria-live="polite"></p>
+  <div class="dialog-actions"><button id="phone-delete-cancel">Hủy</button><button id="phone-delete-confirm" class="danger">Xóa vĩnh viễn</button></div>
+</dialog>
 </body></html>

@@ -3,7 +3,7 @@
     "source_repository": "ivarvietnam-wr-nitro-child-theme",
     "files": {
         "tools/finance-statement-desktop.php": "91bbde34432ba2d7b1d79a8a71cf9f6302b85a3d61f9ebc9f6b1757fafdb7730",
-        "custom-functions/erp/domain/fin-bank-feed.php": "ad71df02725f81107efcfd76a21ef3653009bb3327101bbcba6858bd41e1925d",
-        "custom-functions/erp/reports/finance/includes/bank-statement-parser.php": "37f1e6f604b54fddf8118155d59a67457e4c4630381dee8c139cdd809ce81582"
+        "custom-functions/erp/domain/fin-bank-feed.php": "393f7bd1d09f861bab8c3555e5ae53dc0d6d6b82d031bf57f24e2292c1baa469",
+        "custom-functions/erp/reports/finance/includes/bank-statement-parser.php": "5a28eaf5d89b6a790ef7addde731c4f9dda26065f0afd6f9f43d557c02aa5d67"
     }
 }

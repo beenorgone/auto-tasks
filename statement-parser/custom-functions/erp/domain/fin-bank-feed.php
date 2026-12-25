@@ -246,6 +246,14 @@ function ivar_fin_statement_name_identity(string $path): array
             $out = ['account_hash' => ivar_fin_bank_account_key_hash($m[7]),
                 'declared_from' => $m[3] . '-' . $m[2] . '-' . $m[1], 'declared_to' => $m[6] . '-' . $m[5] . '-' . $m[4]];
         }
+    } elseif (preg_match('/^(\d{6,32})_SAOKE_TK_(20\d{2})(\d{2})(?:(\d{2})-(20\d{2})(\d{2})(\d{2}))?(?!\d)/i', $name, $m)) {
+        // ACB export: <account>_SAOKE_TK_YYYYMM or _YYYYMMDD-YYYYMMDD.
+        $range = isset($m[4]);
+        if (checkdate((int) $m[3], $range ? (int) $m[4] : 1, (int) $m[2]) && (!$range || checkdate((int) $m[6], (int) $m[7], (int) $m[5]))) {
+            $from = $m[2] . '-' . $m[3] . '-' . ($range ? $m[4] : '01');
+            $out = ['account_hash' => ivar_fin_bank_account_key_hash($m[1]), 'declared_from' => $from,
+                'declared_to' => $range ? $m[5] . '-' . $m[6] . '-' . $m[7] : date('Y-m-t', strtotime($from))];
+        }
     } else {
         preg_match_all('/(?:\bTK\s*(?:(?:USD|VND)\s*)?|sao[- _]?ke[- _]+)(\d{8,32})(?!\d)/iu', $path, $accounts);
         $numbers = array_values(array_unique($accounts[1]));

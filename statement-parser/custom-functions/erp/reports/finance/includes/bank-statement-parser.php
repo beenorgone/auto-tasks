@@ -251,6 +251,8 @@ function ivar_fin_bank_statement_optional_fields(): array
 {
     return [
         'balance' => ['Số dư', 'Balance'],
+        // ACB cuts statement periods by this date; entry_date stays the real transaction date.
+        'value_date' => ['Ngày hiệu lực'],
         'ref'     => ['Số tham chiếu', 'Mã tham chiếu', 'Số bút toán', 'Mã giao dịch', 'Số giao dịch', 'Số GD', 'Reference', 'Transaction No'],
     ];
 }
@@ -383,6 +385,10 @@ function ivar_fin_bank_statement_parse(array $rows, string $profile_key): array
         if (isset($col_map['balance']) && trim((string) ($row[$col_map['balance']] ?? '')) !== '') {
             $parsed['balance'] = ivar_fin_bank_statement_num((string) $row[$col_map['balance']]);
         }
+        if (isset($col_map['value_date'])) {
+            $value_date = ivar_fin_bank_statement_parse_date((string) ($row[$col_map['value_date']] ?? ''));
+            if ($value_date !== '') { $parsed['value_date'] = $value_date; }
+        }
         if (isset($col_map['ref'])) {
             $ref = trim((string) ($row[$col_map['ref']] ?? ''));
             if ($ref !== '') {
@@ -413,6 +419,10 @@ function ivar_fin_bank_statement_metadata(array $raw_rows, array $transactions, 
                 if ($value === '') {
                     foreach (array_slice($cells, $i + 1) as $next) { if (trim($next) !== '') { $value = trim($next); break; } }
                 }
+                // ACB prints a summary table: labels on one row, amounts in the same columns on the next.
+                if (trim($m[1]) === '' && !preg_match('/^-?[0-9]/', $value)) {
+                    $value = trim((string) (array_values((array) ($raw_rows[$row_index + 1] ?? []))[$i] ?? ''));
+                }
                 $value = trim((string) preg_replace('/\s*(?:VND|VNĐ|đ|₫)\s*$/iu', '', $value));
                 if (!preg_match('/^-?[0-9][0-9.,\sEe+\-]*$/D', $value)) { $meta['ambiguous'] = true; continue; }
                 $numeric = preg_replace('/\s+/u', '', $value);
@@ -434,7 +444,14 @@ function ivar_fin_bank_statement_metadata(array $raw_rows, array $transactions, 
                 $meta[$key] = $date;
             }
         }
-        if (preg_match('/(?:^\s*(?:Số tài khoản|Account number)|Sao kê giao dịch Tài khoản số)\s*:?\s*([0-9][0-9 .-]{3,63})/iu', $text, $m)) {
+        if (preg_match('/^\s*Tháng\s*:\s*(\d{1,2})\s+Năm\s*:\s*(20\d{2})\s*$/iu', $text, $m) && checkdate((int) $m[1], 1, (int) $m[2])) {
+            $first = sprintf('%04d-%02d-01', $m[2], $m[1]);
+            foreach (['declared_from' => $first, 'declared_to' => date('Y-m-t', strtotime($first))] as $key => $date) {
+                if ($meta[$key] !== '' && $meta[$key] !== $date) { $meta['ambiguous'] = true; }
+                $meta[$key] = $date;
+            }
+        }
+        if (preg_match('/(?:^\s*(?:Số tài khoản|Account number)|Sao kê giao dịch Tài khoản số|^\s*Bảng sao kê giao dịch\s*-\s*Số tài khoản\s*\([A-Z]{3}\))\s*:?\s*([0-9][0-9 .-]{3,63})/iu', $text, $m)) {
             $hash = ivar_fin_bank_account_key_hash(trim($m[1]));
             if ($meta['account_hash'] !== '' && $meta['account_hash'] !== $hash) { $meta['ambiguous'] = true; }
             $meta['account_hash'] = $hash;
@@ -444,8 +461,9 @@ function ivar_fin_bank_statement_metadata(array $raw_rows, array $transactions, 
     $movement = 0.0;
     foreach ($transactions as $row) {
         $movement += ($row['direction'] === 'income' ? 1 : -1) * (float) $row['amount'];
-        if (($meta['declared_from'] !== '' && $row['entry_date'] < $meta['declared_from'])
-            || ($meta['declared_to'] !== '' && $row['entry_date'] > $meta['declared_to'])) { $meta['ambiguous'] = true; }
+        $period_date = $row['value_date'] ?? $row['entry_date'];
+        if (($meta['declared_from'] !== '' && $period_date < $meta['declared_from'])
+            || ($meta['declared_to'] !== '' && $period_date > $meta['declared_to'])) { $meta['ambiguous'] = true; }
     }
     if ($meta['opening'] !== null && $meta['closing'] !== null) {
         $meta['difference'] = round($meta['opening'] + $movement - $meta['closing'], 2);
